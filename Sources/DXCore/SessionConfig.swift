@@ -133,7 +133,9 @@ public struct DisplayConfig: Codable, Equatable {
 }
 
 public struct PowerConfig: Codable, Equatable {
-    public var turnScreenOff = true
+    public var turnScreenOff = false
+    /// DeX has its own power state: the phone sleeps, turns off and is used normally.
+    public var independentFromPhone = true
     public var keepActive = true
     public var preventSleep = true
     public var restoreScreen = true
@@ -319,6 +321,7 @@ public struct ServerCommand {
             let s = size.even
             r.append("new_display=\(s.width)x\(s.height)/\(dpi)")
             r.append("dxm_desktop_mode=\(d.mode == .desktop)")
+            if p.independentFromPhone { r.append("dxm_own_power_group=true") }
             r.append("dxm_refresh_rate=\(v.maxFPS)")
             if d.resolutionMode == .matchWindow { r.append("flex_display=true") }
             if d.keepAppsOnClose { r.append("vd_destroy_content=false") }
@@ -331,7 +334,7 @@ public struct ServerCommand {
         }
         if p.keepActive { r.append("keep_active=true") }
         // stay_on_while_plugged_in only has an effect while charging
-        if p.preventSleep && !wifi { r.append("stay_awake=true") }
+        if p.preventSleep && !p.independentFromPhone && !wifi { r.append("stay_awake=true") }
         // Never wake a locked phone by ourselves
         r.append("power_on=false")
         if !config.input.clipboardSync { r.append("clipboard_autosync=false") }

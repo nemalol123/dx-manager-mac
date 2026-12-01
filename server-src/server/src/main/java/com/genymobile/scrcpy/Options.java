@@ -75,6 +75,8 @@ public class Options {
     private float dxmRefreshRate;
     // The keyguard is never hidden on the virtual display unless explicitly requested
     private boolean dxmAlwaysUnlocked;
+    // The virtual display has its own power state: the phone may sleep while it stays on
+    private boolean dxmOwnPowerGroup;
 
     private boolean keepActive;
     private boolean ignoreVideoEncoderConstraints;
@@ -294,6 +296,10 @@ public class Options {
         return dxmAlwaysUnlocked;
     }
 
+    public boolean getDxmOwnPowerGroup() {
+        return dxmOwnPowerGroup;
+    }
+
     public boolean getDxmExtensions() {
         return dxmExtensions;
     }
@@ -373,6 +379,9 @@ public class Options {
                     break;
                 case "dxm_always_unlocked":
                     options.dxmAlwaysUnlocked = Boolean.parseBoolean(value);
+                    break;
+                case "dxm_own_power_group":
+                    options.dxmOwnPowerGroup = Boolean.parseBoolean(value);
                     break;
                 case "dxm_ext":
                     options.dxmExtensions = Boolean.parseBoolean(value);

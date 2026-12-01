@@ -66,6 +66,7 @@ public class NewDisplayCapture extends SurfaceCapture {
     private final String displayName;
     private final float refreshRate;
     private final boolean alwaysUnlocked;
+    private final boolean ownPowerGroup;
 
     private VideoConstraints videoConstraints;
 
@@ -99,6 +100,7 @@ public class NewDisplayCapture extends SurfaceCapture {
         this.displayName = "DX Manager " + String.format("%08x", options.getScid());
         this.refreshRate = options.getDxmRefreshRate();
         this.alwaysUnlocked = options.getDxmAlwaysUnlocked();
+        this.ownPowerGroup = options.getDxmOwnPowerGroup();
     }
 
     @Override
@@ -246,8 +248,11 @@ public class NewDisplayCapture extends SurfaceCapture {
                     flags |= VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED;
                 }
                 if (Build.VERSION.SDK_INT >= AndroidVersions.API_34_ANDROID_14) {
-                    flags |= VIRTUAL_DISPLAY_FLAG_OWN_FOCUS
-                            | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
+                    flags |= VIRTUAL_DISPLAY_FLAG_OWN_FOCUS;
+                    if (!ownPowerGroup) {
+                        // The display sleeps and wakes up with the phone
+                        flags |= VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
+                    }
                 }
             }
             VirtualDisplay vd = ServiceManager.getDisplayManager()

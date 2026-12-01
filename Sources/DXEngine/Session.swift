@@ -79,6 +79,7 @@ public final class Session {
     private var timers: [DispatchSourceTimer] = []
     private var wantedSize: PixelSize
     private var activity: NSObjectProtocol?
+    private var hidDevices: [UInt16] = []
     private var lastSynced: String?
     private var lastKeyRequest = 0.0
     private var backing: Double
@@ -254,6 +255,7 @@ public final class Session {
         if c.audio.source != .off, let a = conn.audio { startAudio(a, g) }
         startControl(conn.control!, g)
         startVideo(conn.video!, conn, g)
+        hidDevices = []
         createHID()
         startTimers(g)
     }
@@ -423,14 +425,16 @@ public final class Session {
     }
 
     private func createHID() {
-        queue.push(.uhidDestroy(id: HIDKeyboard.id))
-        queue.push(.uhidDestroy(id: HIDMouse.id))
-        // Creating the device before the display exists would attach its pointer to the phone
+        hidDevices.forEach { queue.push(.uhidDestroy(id: $0)) }
+        hidDevices = []
+        // The server associates the devices with the virtual display (it waits for it), so the pointer never appears on the phone
         if config.input.keyboard == .uhid {
             queue.push(.uhidCreate(id: HIDKeyboard.id, vendor: 0, product: 0, name: "DX Manager Keyboard", descriptor: HIDKeyboard.descriptor))
+            hidDevices.append(HIDKeyboard.id)
         }
         if config.input.mouse == .uhid {
             queue.push(.uhidCreate(id: HIDMouse.id, vendor: 0, product: 0, name: "DX Manager Mouse", descriptor: HIDMouse.descriptor))
+            hidDevices.append(HIDMouse.id)
         }
     }
 
