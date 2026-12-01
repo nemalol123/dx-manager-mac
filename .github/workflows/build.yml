@@ -1,0 +1,16 @@
+name: build
+on: [push, pull_request, workflow_dispatch]
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools" >/dev/null
+      - run: scripts/build-server.sh
+      - run: swift test
+      - run: ADB="$ANDROID_HOME/platform-tools/adb" scripts/package.sh
+      - uses: actions/upload-artifact@v4   # artifact only: nothing is published
+        with: { name: dx-manager, path: "dist/*.dmg" }
