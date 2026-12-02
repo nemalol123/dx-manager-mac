@@ -347,11 +347,15 @@ public final class Session {
         }
     }
 
+    private var fitted = Set<Int>()
+
     private func fit(_ tasks: [AndroidTask]) {
-        for t in tasks where t.isAppWindow && t.visible {
+        // Once per window: a window that the system keeps outside of the screen is not fought over
+        for t in tasks where t.isAppWindow && t.visible && !fitted.contains(t.id) {
             if let b = t.bounds, let f = WindowFit.fix(b, display: displaySize, bottomInset: WindowFit.taskbar(dpi: displayDPI)) {
+                fitted.insert(t.id)
                 _ = try? adb.shell(serial, "am task resize \(t.id) \(f.l) \(f.t) \(f.r) \(f.b)", timeout: 5)
-                dxlog("moved a window back on the screen")
+                dxlog("moved a window back on the screen: \(b) → \(f) on \(displaySize.text)")
             }
         }
     }
@@ -592,6 +596,21 @@ public final class Session {
         hidDevices = []
         createHID()
         switching = false
+        // The system shell may relocate a desk it does not want on the new display to the phone screen: bring those apps back
+        let ids = Set(apps.map(\.id))
+        for delay in [0.8, 2.0] {
+            work.asyncAfter(deadline: .now() + delay) { [self] in
+                guard g == generation, displayID == new, !switching else { return }
+                let onPhone = tasks(0).filter { $0.isApp && ids.contains($0.id) }
+                guard !onPhone.isEmpty else { return }
+                let desk = toDesktop ? tasks(new).first { $0.isDesk } : nil
+                for t in onPhone {
+                    if let desk { _ = try? adb.shell(serial, "am stack move-task \(t.id) \(desk.id) true", timeout: 5) }
+                    else { _ = try? adb.shell(serial, "am display move-stack \(t.rootID ?? t.id) \(new)", timeout: 5) }
+                }
+                dxlog("brought \(onPhone.count) app(s) back from the phone screen")
+            }
+        }
         dxlog("moved \(apps.count - left.count) app(s) to the \(toDesktop ? "desktop" : "independent display")")
         if toDesktop { settle(display: new, g: g, tries: 6) }
         let w = work
@@ -604,12 +623,13 @@ public final class Session {
         let dump = (try? adb.shell(serial, "dumpsys activity activities", timeout: 8).stdout) ?? ""
         let live = Set(AndroidDisplay.parse((try? adb.shell(serial, "dumpsys display", timeout: 8).stdout) ?? "").map(\.id))
         guard !live.isEmpty else { return }
-        for d in DisplayList.windowManager(dump) where d != 0 && !live.contains(d) {
-            for t in AndroidTask.parse(dump, display: d).filter(\.isApp) {
+        var done = Set<Int>()
+        for d in Set(DisplayList.windowManager(dump)) where d != 0 && !live.contains(d) {
+            for t in AndroidTask.parse(dump, display: d).filter(\.isApp) where done.insert(t.rootID ?? t.id).inserted {
                 _ = try? adb.shell(serial, "am display move-stack \(t.rootID ?? t.id) 0", timeout: 5)
-                dxlog("app rescued from a removed display to the phone screen")
             }
         }
+        if !done.isEmpty { dxlog("\(done.count) app(s) left on removed displays moved to the phone screen") }
     }
 
     private var lockedSince: Double?
