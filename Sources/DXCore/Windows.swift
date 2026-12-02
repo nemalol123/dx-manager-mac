@@ -14,6 +14,8 @@ public struct AndroidTask: Equatable {
     public var visible: Bool
     public var bounds: TaskRect?
     public var isHomeChooser = false
+    /// Root task containing this one (nil for a root task).
+    public var rootID: Int?
 
     /// Parses the block of one display in `dumpsys activity activities`.
     public static func parse(_ dump: String, display: Int) -> [AndroidTask] {
@@ -26,7 +28,9 @@ public struct AndroidTask: Equatable {
             guard mine else { continue }
             if let r = line.range(of: #"\* Task\{[0-9a-f]+ #\d+"#, options: .regularExpression), let id = Int(line[r].split(separator: "#").last ?? "") {
                 func field(_ name: String) -> String { line.range(of: name + "=").map { String(line[$0.upperBound...].prefix { !" }".contains($0) }) } ?? "" }
-                result.append(AndroidTask(id: id, description: String(line[r.upperBound...]), mode: field("mode"), visible: field("visible") == "true", bounds: nil))
+                var t = AndroidTask(id: id, description: String(line[r.upperBound...]), mode: field("mode"), visible: field("visible") == "true", bounds: nil)
+                t.rootID = Int(field("rootTaskId"))
+                result.append(t)
             } else if !result.isEmpty {
                 let i = result.count - 1
                 if result[i].bounds == nil, let r = line.range(of: #"^ *mBounds=Rect\([-\d, ]+\)"#, options: .regularExpression) {
@@ -42,7 +46,16 @@ public struct AndroidTask: Equatable {
 
     /// Root of a desktop of the system shell ("Desk"); its id is the desk id.
     public var isDesk: Bool { description.contains("name=Desk ") }
+    /// A task of an application (not a desk, not the home, not the chooser).
+    public var isApp: Bool { description.contains("type=standard") && !description.contains("name=") && !description.contains("ResolverActivity") }
     public var isAppWindow: Bool { mode == "freeform" && !description.contains("name=") && bounds != nil }
+}
+
+public enum DisplayList {
+    /// Ids of the displays known to the window manager (`dumpsys activity activities`).
+    public static func windowManager(_ dump: String) -> [Int] {
+        dump.split(separator: "\n").compactMap { l in l.hasPrefix("Display #") ? Int(l.dropFirst(9).prefix { $0.isNumber }) : nil }
+    }
 }
 
 public enum WindowFit {

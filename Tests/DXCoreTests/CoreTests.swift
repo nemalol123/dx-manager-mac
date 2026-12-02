@@ -144,7 +144,8 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(t.map(\.id), [8426, 8423, 8430, 8428, 8424])
         XCTAssertEqual(t.filter(\.isHomeChooser).map(\.id), [8428], "never another task, never another display")
         XCTAssertEqual(t[1].bounds, TaskRect(694, 206, 2329, 1434)); XCTAssertEqual(t[2].bounds, TaskRect(-30, 5, 400, 300))
-        XCTAssertEqual(t.filter(\.isAppWindow).map(\.id), [8423, 8430]); XCTAssertTrue(AndroidTask.parse(dump, display: 4).isEmpty); XCTAssertEqual(t.filter(\.isDesk).map(\.id), [8426])
+        XCTAssertEqual(t.filter(\.isAppWindow).map(\.id), [8423, 8430]); XCTAssertTrue(AndroidTask.parse(dump, display: 4).isEmpty); XCTAssertEqual(t.filter(\.isDesk).map(\.id), [8426]); XCTAssertEqual(t[1].rootID, 8426); XCTAssertNil(t[0].rootID); XCTAssertEqual(t.filter(\.isApp).map(\.id), [8423, 8430])
+        XCTAssertEqual(DisplayList.windowManager(dump), [0, 40])
     }
     func testWindowsStayOnScreen() {
         let d = PixelSize(1920, 1080)

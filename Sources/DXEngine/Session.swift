@@ -87,6 +87,8 @@ public final class Session {
     public var onState: ((SessionState) -> Void)?
     public var onClipboard: ((String) -> Void)?
     public var onInfo: (() -> Void)?
+    /// Display switch in progress (the window dims meanwhile).
+    public var onSwitching: ((Bool) -> Void)?
 
     private let work = DispatchQueue(label: "session", qos: .userInitiated)
     private var connection: ScrcpyConnection?
@@ -241,6 +243,7 @@ public final class Session {
         // Anything left by a previous crash goes back first
         let r = state.restore(device: deviceID, serial: serial)
         if !r.restored.isEmpty { dxlog("restored \(r.restored.count) setting(s) from a previous session") }
+        rescueOrphans()
 
         let resolved = CapabilityResolver.resolve(config, device: info, wifi: isWiFi, thermalStatus: phone.thermalStatus)
         notes = resolved.notes
@@ -279,6 +282,15 @@ public final class Session {
                 guard self.generation == g else { return }
                 if line.contains("Switching to a virtual device display") { self.hostIndependent = true; self.switching = true }
                 else if line.contains("Switching to a desktop display") { self.hostIndependent = false; self.switching = true }
+                if self.switching {
+                    DispatchQueue.main.async { self.onSwitching?(true) }
+                    self.work.asyncAfter(deadline: .now() + 10) {
+                        guard g == self.generation, self.switching else { return }
+                        self.switching = false
+                        dxlog("display switch did not complete")
+                        DispatchQueue.main.async { self.onSwitching?(false) }
+                    }
+                }
                 else if !self.switching { self.hostIndependent = true }
                 if self.switching { dxlog(self.hostIndependent ? "phone asleep or locked: DeX moves to the independent display" : "phone unlocked: DeX moves back to the desktop") }
             }
@@ -543,33 +555,61 @@ public final class Session {
 
     private static let shellDesk = "dumpsys activity service SystemUIService WMShell desktopmode "
 
-    /// Moves the apps of the previous display to the new one, then releases the previous display.
+    private func tasks(_ display: Int) -> [AndroidTask] {
+        AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: display)
+    }
+
+    /// Moves the apps of the previous display to the new one, checks the result, then releases the previous display.
     private func finishSwitch(from old: Int, to new: Int, g: Int) {
         let toDesktop = !hostIndependent
-        var moved = 0
-        let apps = AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: old)
-            .filter { $0.description.contains("type=standard") && !$0.description.contains("name=") && !$0.description.contains("ResolverActivity") }
-        for t in apps {
-            if !toDesktop && t.mode == "freeform" { _ = try? adb.shell(serial, Self.shellDesk + "moveTaskOutOfDesk \(t.id)", timeout: 5) }
-            if (try? adb.shell(serial, "am display move-stack \(t.id) \(new)", timeout: 5))?.ok == true { moved += 1 }
-        }
-        if toDesktop && !apps.isEmpty {
+        var desk: AndroidTask?
+        if toDesktop {
             // The desk of the new display is created by the system shell a moment after the display
-            var desk: AndroidTask?
-            for _ in 0..<10 {
-                desk = AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: new).first { $0.isDesk }
+            for _ in 0..<12 {
+                desk = tasks(new).first { $0.isDesk }
                 if desk != nil { break }
-                Thread.sleep(forTimeInterval: 0.3)
+                Thread.sleep(forTimeInterval: 0.25)
             }
-            if let desk { for t in apps { _ = try? adb.shell(serial, Self.shellDesk + "moveTaskToDesk \(t.id) \(desk.id)", timeout: 5) } }
         }
+        func move(_ t: AndroidTask) {
+            if toDesktop, let desk {
+                // Straight into the desk, whatever the task was nested in
+                _ = try? adb.shell(serial, "am stack move-task \(t.id) \(desk.id) true", timeout: 5)
+            } else {
+                if t.rootID != nil || t.mode == "freeform" { _ = try? adb.shell(serial, Self.shellDesk + "moveTaskOutOfDesk \(t.id)", timeout: 5) }
+                _ = try? adb.shell(serial, "am display move-stack \(t.id) \(new)", timeout: 5)
+            }
+        }
+        let apps = tasks(old).filter(\.isApp)
+        apps.forEach(move)
+        // Verify: the shell sometimes nests the task in a desk of the old display; one more pass, then the root itself
+        var left = tasks(old).filter(\.isApp)
+        if !left.isEmpty { left.forEach(move); left = tasks(old).filter(\.isApp) }
+        for t in left { _ = try? adb.shell(serial, "am display move-stack \(t.rootID ?? t.id) \(new)", timeout: 5) }
+        left = tasks(old).filter(\.isApp)
+        if !left.isEmpty { dxlog("\(left.count) app(s) could not be moved: they go to the phone screen") }
         queue.push(.releasePreviousDisplay)
         hidDevices = []
         createHID()
         switching = false
-        dxlog("moved \(moved) app(s) to the \(toDesktop ? "desktop" : "independent display")")
+        dxlog("moved \(apps.count - left.count) app(s) to the \(toDesktop ? "desktop" : "independent display")")
         if toDesktop { settle(display: new, g: g, tries: 6) }
+        let w = work
+        w.asyncAfter(deadline: .now() + 0.35) { DispatchQueue.main.async { self.onSwitching?(false) } }
         DispatchQueue.main.async { self.onInfo?() }
+    }
+
+    /// Displays left in the window manager by an earlier session (released virtual device displays): their apps go back to the phone.
+    private func rescueOrphans() {
+        let dump = (try? adb.shell(serial, "dumpsys activity activities", timeout: 8).stdout) ?? ""
+        let live = Set(AndroidDisplay.parse((try? adb.shell(serial, "dumpsys display", timeout: 8).stdout) ?? "").map(\.id))
+        guard !live.isEmpty else { return }
+        for d in DisplayList.windowManager(dump) where d != 0 && !live.contains(d) {
+            for t in AndroidTask.parse(dump, display: d).filter(\.isApp) {
+                _ = try? adb.shell(serial, "am display move-stack \(t.rootID ?? t.id) 0", timeout: 5)
+                dxlog("app rescued from a removed display to the phone screen")
+            }
+        }
     }
 
     private var lockedSince: Double?

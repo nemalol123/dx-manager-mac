@@ -168,6 +168,7 @@ final class AppModel: ObservableObject {
             s.onState = { [weak self] st in self?.stateChanged(st) }
             s.onInfo = { [weak self] in self?.phoneScreenOff = self?.session?.phoneScreenOff ?? false; self?.notes = self?.session?.notes ?? [] }
             s.onClipboard = { [weak w] text in w?.receiveClipboard(text) }
+            s.onSwitching = { [weak w] on in w?.setSwitching(on) }
             w.attach(s)
             w.showWindow(nil)
             w.setAlwaysOnTop(settings.alwaysOnTop)

@@ -253,6 +253,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
     private unowned let model: AppModel
     private let video: VideoView
     private let overlay = NSHostingView(rootView: AnyView(EmptyView()))
+    private let switchView = NSHostingView(rootView: AnyView(EmptyView()))
     private let hud: NSHostingView<AnyView>
     private var monitor: Any?
     private weak var session: Session?
@@ -295,8 +296,8 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         // Layers above the video: state message and diagnostics
         let root = NSView(frame: video.frame)
         root.wantsLayer = true
-        for v in [video, overlay, hud] as [NSView] { v.frame = root.bounds; v.autoresizingMask = [.width, .height]; root.addSubview(v) }
-        overlay.isHidden = true; hud.isHidden = true
+        for v in [video, switchView, overlay, hud] as [NSView] { v.frame = root.bounds; v.autoresizingMask = [.width, .height]; root.addSubview(v) }
+        overlay.isHidden = true; hud.isHidden = true; switchView.isHidden = true; switchView.alphaValue = 0
         w.contentView = root
         w.makeFirstResponder(video)
         video.onResize = { [weak self] s, k in self?.session?.windowResized(s, scale: k) }
@@ -327,6 +328,18 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         overlay.isHidden = !visible
         if visible { overlay.rootView = AnyView(StateOverlay(state: state)) }
     }
+    /// Smooth dimming while DeX moves between the desktop and the independent display.
+    func setSwitching(_ on: Bool) {
+        if on {
+            switchView.rootView = AnyView(SwitchingOverlay())
+            switchView.isHidden = false
+        }
+        NSAnimationContext.runAnimationGroup({ c in
+            c.duration = on ? 0.18 : 0.35
+            switchView.animator().alphaValue = on ? 1 : 0
+        }, completionHandler: { [weak self] in if !on { self?.switchView.isHidden = true } })
+    }
+
     func setAlwaysOnTop(_ on: Bool) { window?.level = on ? .floating : .normal }
     func setHUD(_ on: Bool) { hud.isHidden = !on }
     func updateInput(_ i: InputConfig) { video.releaseAll(); video.input = i }
@@ -397,6 +410,19 @@ struct StateOverlay: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.opacity(0.35))
+        .allowsHitTesting(false)
+    }
+}
+
+struct SwitchingOverlay: View {
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.78)
+            VStack(spacing: 10) {
+                ProgressView().controlSize(.regular)
+                Text(tr("Switching the screen…", "Переключение экрана…")).foregroundStyle(.white.opacity(0.85))
+            }
+        }
         .allowsHitTesting(false)
     }
 }
