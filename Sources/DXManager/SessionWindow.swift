@@ -16,6 +16,8 @@ final class VideoView: NSView {
     private var captured = false
     private var scrollX = 0.0, scrollY = 0.0
     private var pinch: (scale: Double, center: VideoPoint)?
+    /// Virtual finger of a two-finger trackpad scroll, in video pixels.
+    private var swipe: (x: Double, y: Double, size: PixelSize)?
     private var tracking: NSTrackingArea?
 
     override init(frame: NSRect) {
@@ -98,6 +100,9 @@ final class VideoView: NSView {
     override func otherMouseDragged(with e: NSEvent) { motion(e) }
 
     override func scrollWheel(with e: NSEvent) {
+        if input.mouse != .uhid, e.hasPreciseScrollingDeltas, !e.phase.isEmpty || swipe != nil || !e.momentumPhase.isEmpty {
+            trackpadScroll(e); return
+        }
         let acc = ScrollAccumulator(speed: input.scrollSpeed)
         // macOS already applied its own direction preference to the deltas
         let u = acc.units(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY, precise: e.hasPreciseScrollingDeltas, natural: input.naturalScroll)
@@ -112,6 +117,44 @@ final class VideoView: NSView {
         } else if let p = point(e, clamp: false) {
             session?.send(.wheel(p, h: u.h, v: u.v, buttons: buttons, meta: meta))
         }
+    }
+
+    /// Trackpad scrolling becomes the two-finger swipe of a real Android touchpad: apps scroll it like a finger and fling it themselves,
+    /// so the inertia from macOS is skipped.
+    private func trackpadScroll(_ e: NSEvent) {
+        if !e.momentumPhase.isEmpty { return }
+        switch e.phase {
+        case .began:
+            if swipe != nil { endSwipe(.up) }
+            guard let p = point(e, clamp: true) else { return }
+            swipe = (Double(p.x), Double(p.y), p.size)
+            sendSwipe(.down, 0, 0)
+            moveSwipe(e)
+        case .changed:
+            if swipe == nil, let p = point(e, clamp: true) { swipe = (Double(p.x), Double(p.y), p.size); sendSwipe(.down, 0, 0) }
+            moveSwipe(e)
+        case .ended: endSwipe(.up)
+        case .cancelled: endSwipe(.cancel)
+        default: break
+        }
+    }
+    private func moveSwipe(_ e: NSEvent) {
+        guard let s = swipe, s.size.width > 0, pixelSize.width > 0 else { return }
+        // points → view pixels → video pixels (the video is fitted into the view)
+        let r = max(Double(s.size.width) / Double(pixelSize.width), Double(s.size.height) / Double(pixelSize.height))
+        let k = scale * r * input.scrollSpeed * (input.naturalScroll ? 1 : -1)
+        let dx = e.scrollingDeltaX * k, dy = e.scrollingDeltaY * k
+        guard dx != 0 || dy != 0 else { return }
+        swipe!.x += dx; swipe!.y += dy
+        sendSwipe(.move, dx, dy)
+    }
+    private func sendSwipe(_ a: MotionAction, _ dx: Double, _ dy: Double) {
+        guard let s = swipe else { return }
+        session?.send(.touchpadScroll(a, VideoPoint(x: Int(s.x.rounded()), y: Int(s.y.rounded()), size: s.size), dx: Float(dx), dy: Float(dy)))
+    }
+    private func endSwipe(_ a: MotionAction) {
+        guard swipe != nil else { return }
+        sendSwipe(a, 0, 0); swipe = nil
     }
 
     override func magnify(with e: NSEvent) {
@@ -168,6 +211,8 @@ final class VideoView: NSView {
 
     /// Combinations that always belong to the Mac.
     static func isReserved(_ e: NSEvent) -> Bool {
+        // Globe (fn) + letter are macOS shortcuts (🌐F full screen, 🌐C Control Center…); fn alone also marks arrows and F-keys
+        if e.modifierFlags.contains(.function), let c = e.charactersIgnoringModifiers?.lowercased(), c.count == 1, c.first!.isLetter { return true }
         let f = e.modifierFlags.intersection([.command, .option, .control, .shift])
         if f.contains([.command, .option]) || f.contains([.command, .control]) { return true }
         guard f.contains(.command) else { return false }
@@ -235,6 +280,7 @@ final class VideoView: NSView {
         for (_, k) in sdkDown { session?.send(.key(down: false, code: k, repeat: 0, meta: 0)) }
         sdkDown = [:]
         if pinch != nil { fingers(.up); pinch = nil }
+        endSwipe(.cancel)
         buttons = []
     }
 
@@ -340,7 +386,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         }, completionHandler: { [weak self] in if !on { self?.switchView.isHidden = true } })
     }
 
-    func setAlwaysOnTop(_ on: Bool) { window?.level = on ? .floating : .normal }
+    func setAlwaysOnTop(_ on: Bool) { if window?.styleMask.contains(.fullScreen) == true { return }; window?.level = on ? .floating : .normal }
     func setHUD(_ on: Bool) { hud.isHidden = !on }
     func updateInput(_ i: InputConfig) { video.releaseAll(); video.input = i }
 
@@ -379,6 +425,9 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Window
 
     func windowDidResignKey(_ n: Notification) { video.releaseAll() }
+    // A floating window cannot enter full screen: "always on top" pauses while full screen
+    func windowWillEnterFullScreen(_ n: Notification) { window?.level = .normal }
+    func windowDidExitFullScreen(_ n: Notification) { setAlwaysOnTop(model.settings.alwaysOnTop) }
     func windowWillClose(_ n: Notification) {
         if let w = window, !w.styleMask.contains(.fullScreen) { model.settings.windowFrame = NSStringFromRect(w.frame) }
         if !closing { closing = true; model.disconnect() }

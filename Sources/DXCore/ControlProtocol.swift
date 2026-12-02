@@ -46,6 +46,8 @@ public enum ControlMessage: Equatable {
     /// Replace the display: true = virtual device display (independent power), false = desktop display.
     case switchHost(independent: Bool)
     case releasePreviousDisplay
+    /// Two-finger trackpad scrolling as a touchpad gesture: the position is the moving virtual finger, dx/dy its last step in pixels.
+    case touchpadScroll(MotionAction, VideoPoint, dx: Float, dy: Float)
 
     public static let pointerMouse = UInt64(bitPattern: -1)
     public static let pointerFinger = UInt64(bitPattern: -2)
@@ -98,6 +100,9 @@ public enum ControlMessage: Equatable {
         case let .mouse(a, p, ab, b, m): d.append(103); d.append(a.rawValue); position(p); d.appendBE(ab.rawValue); d.appendBE(b.rawValue); d.appendBE(m)
         case let .switchHost(i): d.append(105); d.append(i ? 1 : 0)
         case .releasePreviousDisplay: d.append(106)
+        case let .touchpadScroll(a, p, dx, dy):
+            d.append(107); d.append(a.rawValue); position(p)
+            d.appendBE(Int32(clamping: Int((Double(dx) * 1000).rounded()))); d.appendBE(Int32(clamping: Int((Double(dy) * 1000).rounded())))
         case let .wheel(p, h, v, b, m): d.append(104); position(p); d.appendBE(Self.i16fp(h / 16)); d.appendBE(Self.i16fp(v / 16)); d.appendBE(b.rawValue); d.appendBE(m)
         }
         return d

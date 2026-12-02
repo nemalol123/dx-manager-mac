@@ -160,6 +160,27 @@ session.onState = { st in
             let before = session.stats.snapshot(now: nowMicros()), t0 = nowMicros()
             _ = ProcessMetrics.cpuPercent()
             if args["inputtest"] == "1" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { runInputTest() } }
+            if args["swipe"] == "1" {
+                // Two-finger trackpad swipe: shot before, right after the fingers lift, and after the fling
+                let dir = args["swipedir"] == "down" ? 1.0 : -1.0
+                let c = VideoPoint(x: Int(Double(size.width) * 0.5), y: size.height / 2, size: size)
+                let out = args["out"] ?? NSTemporaryDirectory()
+                try? session.screenshot(to: URL(fileURLWithPath: out + "/swipe0.png"))
+                var y = Double(c.y), n = 0
+                session.send(.touchpadScroll(.down, c, dx: 0, dy: 0))
+                Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { t in
+                    n += 1
+                    if n <= 15 {
+                        y += 30 * dir
+                        session.send(.touchpadScroll(.move, VideoPoint(x: c.x, y: Int(y), size: size), dx: 0, dy: Float(30 * dir)))
+                    } else {
+                        t.invalidate()
+                        session.send(.touchpadScroll(.up, VideoPoint(x: c.x, y: Int(y), size: size), dx: 0, dy: 0))
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { try? session.screenshot(to: URL(fileURLWithPath: out + "/swipe1.png")) }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { try? session.screenshot(to: URL(fileURLWithPath: out + "/swipe2.png")); print("swipe: done") }
+                    }
+                }
+            }
             if args["scroll"] == "1" {
                 var n = 0
                 let c = VideoPoint(x: Int(Double(size.width) * 0.31), y: size.height * 2 / 5, size: size)

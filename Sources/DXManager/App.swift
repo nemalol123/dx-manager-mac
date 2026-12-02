@@ -49,7 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for s in [SIGTERM, SIGINT, SIGHUP] {
             signal(s, SIG_IGN)
             let src = DispatchSource.makeSignalSource(signal: s, queue: .main)
-            src.setEventHandler { NSApp.terminate(nil) }
+            // Not from inside the main-queue callout: terminate waits in a nested run loop for replies that also go through the main queue
+            src.setEventHandler { RunLoop.main.perform(inModes: [.common]) { NSApp.terminate(nil) } }
             src.resume(); signals.append(src)
         }
     }
@@ -103,7 +104,7 @@ struct MenuBarContent: View {
         Picker(tr("Performance Mode", "Режим производительности"), selection: Binding(get: { model.profile }, set: { model.profile = $0 })) {
             ForEach(PerformanceProfile.allCases) { Text($0.localized).tag($0) }
         }
-        Button(tr("Fullscreen", "Во весь экран")) { model.window?.window?.toggleFullScreen(nil) }.disabled(model.session == nil)
+        Button(tr("Fullscreen", "Во весь экран")) { model.window?.window?.toggleFullScreen(nil) }.keyboardShortcut("f", modifiers: [.command, .control]).disabled(model.session == nil)
         Divider()
         Button(tr("Open DX Manager", "Открыть DX Manager")) { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
         Button(tr("Settings…", "Настройки…")) { openWindow(id: "settings"); NSApp.activate(ignoringOtherApps: true) }

@@ -28,6 +28,8 @@
 | Force resizable | IMPLEMENTED — HARDWARE VALIDATION REQUIRED | обратимый флаг `FORCE_RESIZE_APP` |
 | Звук | VERIFIED | буфер 47 мс, 0 провалов |
 | UHID-клавиатура | VERIFIED (устройство создано) | русский/английский — проверка 7 |
+| Прокрутка двумя пальцами как у настоящего тачпада Android (`TWO_FINGER_SWIPE`, инерция на стороне Android) | VERIFIED на «Настройках» | стенд `--swipe 1`: список сдвинулся в сторону жеста до конца; ощущение на ваших приложениях — за вами |
+| Окно DeX во весь экран Mac | VERIFIED | зелёная кнопка: окно 1512×949 pt, дисплей DeX перестроен в 3024×1898; добавлены `⌃⌘F` и пропуск `🌐F` в macOS |
 | Трекпад, щипок, буфер обмена, файлы, запись | IMPLEMENTED — HARDWARE VALIDATION REQUIRED | проверки 8–11 |
 | Wi-Fi, сопряжение, смена IP, USB↔Wi-Fi | IMPLEMENTED — HARDWARE VALIDATION REQUIRED | на телефоне выключена отладка по Wi-Fi |
 | 30 и 60 минут | NOT IMPLEMENTED (не проверено) | есть 9 минут без роста памяти |

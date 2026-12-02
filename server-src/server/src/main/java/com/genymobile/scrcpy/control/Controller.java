@@ -413,6 +413,11 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                         injectMouse(msg.getAction(), msg.getPosition(), msg.getActionButton(), msg.getButtons(), msg.getMetaState());
                     }
                     return true;
+                case ControlMessage.TYPE_DXM_TOUCHPAD_SCROLL:
+                    if (supportsInputEvents) {
+                        injectTouchpadScroll(msg.getAction(), msg.getPosition(), msg.getHScroll(), msg.getVScroll());
+                    }
+                    return true;
                 case ControlMessage.TYPE_DXM_INJECT_SCROLL_EVENT:
                     if (supportsInputEvents) {
                         injectMouseScroll(msg.getPosition(), msg.getHScroll(), msg.getVScroll(), msg.getButtons(), msg.getMetaState());
@@ -508,6 +513,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
             case ControlMessage.TYPE_UHID_INPUT:
             case ControlMessage.TYPE_DXM_INJECT_MOUSE_EVENT:
             case ControlMessage.TYPE_DXM_INJECT_SCROLL_EVENT:
+            case ControlMessage.TYPE_DXM_TOUCHPAD_SCROLL:
                 return true;
             default:
                 return false;
@@ -745,6 +751,36 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
             return false;
         }
         return Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+    }
+
+    private long touchpadDown;
+
+    /**
+     * DX Manager: two-finger scrolling of a trackpad, injected like the gestures of a real touchpad (Android 14+): a finger-like pointer with the
+     * TWO_FINGER_SWIPE classification. Apps scroll natively (with fling) and do not take it for a drag.
+     */
+    private boolean injectTouchpadScroll(int action, Position position, float dx, float dy) {
+        Pair<Point, Integer> pair = getEventPointAndDisplayId(position);
+        if (pair == null) {
+            return false;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (action == MotionEvent.ACTION_DOWN) {
+            touchpadDown = now;
+        }
+        MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
+        props.id = 0;
+        props.toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+        coords.x = pair.first.getX();
+        coords.y = pair.first.getY();
+        coords.pressure = 1f;
+        coords.setAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE, -dx);
+        coords.setAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE, -dy);
+        MotionEvent event = MotionEvent.obtain(touchpadDown, now, action, 1, new MotionEvent.PointerProperties[] {props},
+                new MotionEvent.PointerCoords[] {coords}, 0, 0, 1f, 1f, DEFAULT_DEVICE_ID, 0, InputDevice.SOURCE_MOUSE, pair.second, 0,
+                MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE);
+        return Device.injectEvent(event, pair.second, Device.INJECT_MODE_ASYNC);
     }
 
     private boolean injectMouseScroll(Position position, float hScroll, float vScroll, int buttons, int metaState) {

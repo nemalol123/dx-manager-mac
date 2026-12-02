@@ -69,6 +69,13 @@ public class ControlMessageReader {
             case ControlMessage.TYPE_DXM_REQUEST_KEY_FRAME:
             case ControlMessage.TYPE_DXM_RELEASE_PREVIOUS_DISPLAY:
                 return ControlMessage.createEmpty(type);
+            case ControlMessage.TYPE_DXM_TOUCHPAD_SCROLL: {
+                int action = dis.readUnsignedByte();
+                Position position = parsePosition();
+                float dx = dis.readInt() / 1000f;
+                float dy = dis.readInt() / 1000f;
+                return ControlMessage.createDxmTouchpadScroll(action, position, dx, dy);
+            }
             case ControlMessage.TYPE_DXM_SWITCH_HOST:
                 return ControlMessage.createSetDisplayPower(dis.readUnsignedByte() != 0).withType(type);
             case ControlMessage.TYPE_DXM_PING:
