@@ -64,7 +64,8 @@ final class CommandTests: XCTestCase {
         let a = cmd().arguments
         XCTAssertEqual(a.first, "5.0.1")
         for x in ["scid=00001234", "new_display=1920x1080/160", "dxm_desktop_mode=true", "flex_display=true", "dxm_ext=true", "keep_active=true", "power_on=false", "vd_destroy_content=false"] { XCTAssertTrue(a.contains(x), x) }
-        XCTAssertFalse(a.contains { $0.contains("always_unlocked") }, "the keyguard must never be hidden")
+        XCTAssertFalse(a.contains { $0.contains("always_unlocked") }, "the keyguard is respected unless the owner opts in")
+        XCTAssertTrue(cmd { $0.power.keepRunningWhenLocked = true }.arguments.contains("dxm_always_unlocked=true"))
     }
     func testOverlay() {
         let a = cmd({ $0.display.mode = .overlay }, overlay: 7).arguments
@@ -350,8 +351,23 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(SessionRules.blocker(device: ready, phone: status(.awake, locked: false))); XCTAssertEqual(SessionRules.blocker(device: nil, phone: PhoneStatus()), .offline)
         XCTAssertEqual(SessionRules.blocker(device: ADBDevice(serial: "x", state: "unauthorized", model: ""), phone: PhoneStatus()), .unauthorized)
     }
+    func testKeepRunningWhenLocked() {
+        XCTAssertEqual(SessionRules.afterPoll(.running, phone: status(.awake, locked: true), keepRunningWhenLocked: true), .running)
+        XCTAssertEqual(SessionRules.afterPoll(.running, phone: status(.dozing, locked: true), keepRunningWhenLocked: true), .paused(.phoneAsleep))
+        XCTAssertEqual(SessionRules.lockAction(phone: status(.asleep, locked: true), panelOff: false, lockedFor: nil), .wake)
+        XCTAssertEqual(SessionRules.lockAction(phone: status(.awake, locked: true), panelOff: false, lockedFor: 4), .none, "the lock screen stays visible for a moment")
+        XCTAssertEqual(SessionRules.lockAction(phone: status(.awake, locked: true), panelOff: false, lockedFor: 10), .blankPanel)
+        XCTAssertEqual(SessionRules.lockAction(phone: status(.awake, locked: true), panelOff: true, lockedFor: 60), .none)
+        XCTAssertEqual(SessionRules.lockAction(phone: status(.awake, locked: false), panelOff: false, lockedFor: nil), .none, "an unlocked phone is being used")
+        XCTAssertEqual(SessionRules.lockAction(phone: status(.asleep, locked: true), panelOff: false, lockedFor: 3, sinceWake: 5), .none, "turned off again on purpose: no fight")
+        XCTAssertEqual(SessionRules.lockAction(phone: status(.asleep, locked: true), panelOff: true, lockedFor: 90, sinceWake: 90), .wake)
+    }
+    func testPowerSettingsMigration() throws {
+        let p = try JSONDecoder().decode(PowerConfig.self, from: Data(#"{"turnScreenOff":false}"#.utf8))
+        XCTAssertFalse(p.turnScreenOff); XCTAssertFalse(p.keepRunningWhenLocked, "never enabled by a migration")
+    }
     func testPauseAndResume() {
-        XCTAssertEqual(SessionRules.afterPoll(.running, phone: status(.dozing, locked: true)), .paused(.phoneLocked)); XCTAssertEqual(SessionRules.afterPoll(.running, phone: status(.asleep, locked: false)), .paused(.phoneAsleep))
+        XCTAssertEqual(SessionRules.afterPoll(.running, phone: status(.dozing, locked: true)), .paused(.phoneAsleep)); XCTAssertEqual(SessionRules.afterPoll(.running, phone: status(.awake, locked: true)), .paused(.phoneLocked))
         XCTAssertEqual(SessionRules.afterPoll(.paused(.phoneLocked), phone: status(.awake, locked: false)), .running); XCTAssertEqual(SessionRules.afterPoll(.paused(.phoneLocked), phone: PhoneStatus()), .paused(.phoneLocked))
         XCTAssertEqual(SessionRules.afterPoll(.reconnecting(attempt: 1), phone: status(.awake, locked: false)), .reconnecting(attempt: 1))
     }

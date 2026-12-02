@@ -250,6 +250,9 @@ struct SettingsView: View {
 
     @ViewBuilder private var power: some View {
         Toggle(tr("Turn phone screen off automatically", "Автоматически выключать экран телефона"), isOn: bind(\.power.turnScreenOff))
+        Toggle(tr("Keep DeX running when the phone is locked", "DeX работает при заблокированном телефоне"), isOn: bind(\.power.keepRunningWhenLocked))
+        note(tr("⚠︎ While DeX runs, whoever uses this Mac sees and controls the phone apps, even when the phone itself is locked. The phone keeps its PIN. If you press the power button, the phone wakes up on its lock screen and its screen goes dark after 10 s.",
+                "⚠︎ Пока DeX работает, тот, кто сидит за этим Mac, видит и управляет приложениями телефона, даже если сам телефон заблокирован. PIN на телефоне продолжает действовать. После нажатия кнопки питания телефон просыпается на экране блокировки, а через 10 с его экран гаснет."))
         Toggle(tr("Keep DeX active", "Держать DeX активным"), isOn: bind(\.power.keepActive))
         Toggle(tr("Prevent sleep during session", "Не давать телефону уснуть во время сеанса"), isOn: bind(\.power.preventSleep)).disabled(model.settings.session.power.keepActive)
         Toggle(tr("Restore screen on disconnect", "Включать экран при отключении"), isOn: bind(\.power.restoreScreen))

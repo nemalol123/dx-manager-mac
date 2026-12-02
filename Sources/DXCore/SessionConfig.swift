@@ -133,15 +133,28 @@ public struct DisplayConfig: Codable, Equatable {
 }
 
 public struct PowerConfig: Codable, Equatable {
-    public var turnScreenOff = true
+    public var turnScreenOff = false
     /// On One UI 9 the DeX display always shares the power state of the phone (Samsung ignores VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP), so
     /// this only has an effect on firmwares that honour it.
     public var independentFromPhone = false
+    /// DeX keeps running while the phone is locked (the virtual display is shown without the keyguard; the phone itself stays locked).
+    /// Opt-in: whoever uses the Mac then controls the phone apps while the phone is locked.
+    public var keepRunningWhenLocked = false
+    /// Wake a sleeping locked phone and switch its lit lock screen off. Off: the phone screen is never touched by the application.
+    public var manageLockedScreen = false
     public var keepActive = true
     public var preventSleep = true
     public var restoreScreen = true
     public var restorePowerSettings = true
     public init() {}
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self), d = PowerConfig()
+        func v(_ k: CodingKeys, _ f: Bool) -> Bool { ((try? c.decodeIfPresent(Bool.self, forKey: k)) ?? nil) ?? f }
+        turnScreenOff = v(.turnScreenOff, d.turnScreenOff); independentFromPhone = v(.independentFromPhone, d.independentFromPhone)
+        keepRunningWhenLocked = v(.keepRunningWhenLocked, d.keepRunningWhenLocked); manageLockedScreen = v(.manageLockedScreen, d.manageLockedScreen); keepActive = v(.keepActive, d.keepActive)
+        preventSleep = v(.preventSleep, d.preventSleep); restoreScreen = v(.restoreScreen, d.restoreScreen)
+        restorePowerSettings = v(.restorePowerSettings, d.restorePowerSettings)
+    }
 }
 
 public struct AudioConfig: Codable, Equatable {
@@ -323,6 +336,7 @@ public struct ServerCommand {
             r.append("new_display=\(s.width)x\(s.height)/\(dpi)")
             r.append("dxm_desktop_mode=\(d.mode == .desktop)")
             if p.independentFromPhone { r.append("dxm_own_power_group=true") }
+            if p.keepRunningWhenLocked { r.append("dxm_always_unlocked=true") }
             r.append("dxm_refresh_rate=\(v.maxFPS)")
             if d.resolutionMode == .matchWindow { r.append("flex_display=true") }
             if d.keepAppsOnClose { r.append("vd_destroy_content=false") }

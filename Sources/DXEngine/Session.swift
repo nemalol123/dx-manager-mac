@@ -29,11 +29,23 @@ public enum SessionRules {
         return nil
     }
 
-    public static func afterPoll(_ state: SessionState, phone: PhoneStatus) -> SessionState {
+    public static func afterPoll(_ state: SessionState, phone: PhoneStatus, keepRunningWhenLocked: Bool = false) -> SessionState {
         guard state == .running || { if case .paused = state { return true } else { return false } }() else { return state }
-        if phone.locked == true { return .paused(.phoneLocked) }
         if phone.wakefulness == .asleep || phone.wakefulness == .dozing { return .paused(.phoneAsleep) }
+        if phone.locked == true && !keepRunningWhenLocked { return .paused(.phoneLocked) }
         return phone.wakefulness == .unknown ? state : .running
+    }
+
+    public enum LockAction: Equatable { case none, wake, blankPanel }
+
+    /// While DeX runs over the keyguard: a sleeping phone is woken up (its lock screen shows), a locked phone whose lock screen has been
+    /// lit for `delay` seconds gets its panel switched off. An unlocked phone is never touched: it is being used.
+    /// `sinceWake`: seconds since the phone was last woken up by us. Falling asleep again right away means that its owner turned it off
+    /// on purpose (power button pressed again, phone in a pocket): it is left asleep and DeX pauses until the phone wakes up.
+    public static func lockAction(phone: PhoneStatus, panelOff: Bool, lockedFor: Double?, sinceWake: Double? = nil, delay: Double = 10) -> LockAction {
+        if phone.wakefulness == .asleep || phone.wakefulness == .dozing { return (sinceWake ?? .infinity) < 20 ? .none : .wake }
+        if phone.locked == true, !panelOff, let t = lockedFor, t >= delay { return .blankPanel }
+        return .none
     }
 
     /// USB first when allowed, then the known Wi-Fi endpoints of the same phone.
@@ -460,15 +472,17 @@ public final class Session {
         // `dumpsys` runs on its own queue: a slow phone must not delay anything else
         let poll = DispatchQueue(label: "poll", qos: .utility)
         let timer = DispatchSource.makeTimerSource(queue: poll)
-        timer.schedule(deadline: .now() + 3, repeating: 3)
+        timer.schedule(deadline: .now() + 1.5, repeating: config.power.keepRunningWhenLocked ? 1.5 : 3)
         timer.setEventHandler { [weak self] in
             guard let self, let out = try? self.adb.shell(self.serial, PhoneStatus.command, timeout: 8).stdout else { return }
             let p = PhoneStatus.parse(out)
             self.work.async {
                 guard g == self.generation else { return }
+                let wasLocked = self.phone.locked == true
                 self.phone = p
+                if self.config.power.keepRunningWhenLocked && self.config.power.manageLockedScreen { self.followLock(p, wasLocked: wasLocked) }
                 let before = self.current
-                let after = SessionRules.afterPoll(before, phone: p)
+                let after = SessionRules.afterPoll(before, phone: p, keepRunningWhenLocked: self.config.power.keepRunningWhenLocked)
                 if after != before {
                     self.set(after)
                     if case .paused = after {
@@ -482,6 +496,36 @@ public final class Session {
         }
         timer.resume()
         timers.append(timer)
+    }
+
+    private var lockedSince: Double?
+    private var lastWake: Double?
+
+    private func followLock(_ p: PhoneStatus, wasLocked: Bool) {
+        let now = nowMicros() / 1e6
+        if p.locked == true {
+            if !wasLocked {
+                // Locking lights the lock screen of the phone
+                lockedSince = now; phoneScreenOff = false
+            }
+        } else { lockedSince = nil; lastWake = nil } // unlocked by its owner
+        let asleep = p.wakefulness == .asleep || p.wakefulness == .dozing
+        switch SessionRules.lockAction(phone: p, panelOff: phoneScreenOff, lockedFor: lockedSince.map { now - $0 }, sinceWake: lastWake.map { now - $0 }) {
+        case .wake:
+            lastWake = now
+            // The phone went to sleep (power button): DeX can only live while it is awake. It wakes up on its lock screen.
+            _ = try? adb.shell(serial, "input keyevent KEYCODE_WAKEUP", timeout: 5)
+            lockedSince = now; phoneScreenOff = false
+            queue.push(.resetVideo)
+            dxlog("phone asleep: woken up on its lock screen to keep DeX running")
+        case .none where asleep && lastWake != nil:
+            dxlog("phone turned off again by its owner: DeX waits until it is switched on")
+        case .blankPanel:
+            queue.push(.displayPower(false)); phoneScreenOff = true
+            dxlog("phone locked: panel switched off")
+        case .none: break
+        }
+        DispatchQueue.main.async { self.onInfo?() }
     }
 
     private func setBitRate(_ b: Int) { queue.push(.setBitRate(b)); stats.target(bitRate: b) }
