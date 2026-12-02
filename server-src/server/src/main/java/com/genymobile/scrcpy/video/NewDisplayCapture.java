@@ -442,6 +442,24 @@ public class NewDisplayCapture extends SurfaceCapture {
         return initialDpi * num / den;
     }
 
+    /** DX Manager: interface scale of DeX, applied live (the display keeps its size, its density changes). */
+    public synchronized void requestDensity(int density) {
+        if (density < 72 || density > 640) {
+            return;
+        }
+        requestedDpi = density;
+        if (virtualDisplay != null) {
+            int displayId = virtualDisplay.getDisplay().getDisplayId();
+            DisplayInfo info = ServiceManager.getDisplayManager().getDisplayInfo(displayId);
+            Size size = info.getSize();
+            Size vdSize = (info.getRotation() % 2) == 0 ? size : size.rotate();
+            virtualDisplay.resize(vdSize.getWidth(), vdSize.getHeight(), density);
+            Ln.i("DeX density: " + density);
+        }
+    }
+
+    private int requestedDpi;
+
     public void requestResize(int width, int height) {
         if (!flexDisplay) {
             throw new IllegalStateException("Cannot resize a non-flex display");
@@ -475,7 +493,7 @@ public class NewDisplayCapture extends SurfaceCapture {
             int displayId = virtualDisplay.getDisplay().getDisplayId();
             DisplayInfo displayInfo = ServiceManager.getDisplayManager().getDisplayInfo(displayId);
             @SuppressWarnings("checkstyle:HiddenField") // hides this.dpi on purpose
-            int dpi = displayInfo.getDpi();
+            int dpi = requestedDpi > 0 ? requestedDpi : displayInfo.getDpi();
             int displayRotation = displayInfo.getRotation();
             if (captureOrientation.isSwap()) {
                 size = size.rotate();

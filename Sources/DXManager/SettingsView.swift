@@ -131,6 +131,12 @@ struct SettingsView: View {
             }
         }
         Section(tr("2. Interface scale (DPI)", "2. Масштаб интерфейса (DPI)")) {
+            Picker(tr("DeX taskbar and desktop", "Панель задач и рабочий стол DeX"), selection: model.interfaceScale) {
+                ForEach(DisplayMath.interfaceScales, id: \.self) { Text("\($0) %").tag($0) }
+            }
+            .pickerStyle(.segmented)
+            note(tr("One UI draws its taskbar and desktop in fixed pixels, so on Retina they are small. A bigger size uses fewer pixels per point (slightly softer picture); apps keep their size. DeX reconnects to apply it.",
+                    "One UI рисует панель задач и рабочий стол в фиксированных пикселях, поэтому на Retina они мелкие. Больший размер — меньше пикселей на точку (картинка чуть мягче); приложения сохраняют свой размер. Для смены DeX переподключается."))
             Stepper(value: bind(\.display.dpi), in: 96...320, step: 8) { LabeledContent("DPI (1×)", value: "\(model.settings.session.display.dpi)") }
             Toggle(tr("Retina: render the interface with twice the pixels", "Retina: рисовать интерфейс с удвоенными пикселями"), isOn: bind(\.display.retinaScaling))
         }

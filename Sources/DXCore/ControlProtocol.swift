@@ -48,6 +48,8 @@ public enum ControlMessage: Equatable {
     case releasePreviousDisplay
     /// Two-finger trackpad scrolling as a touchpad gesture: the position is the moving virtual finger, dx/dy its last step in pixels.
     case touchpadScroll(MotionAction, VideoPoint, dx: Float, dy: Float)
+    /// Interface scale of DeX: density of the display, applied live.
+    case setDensity(Int)
 
     public static let pointerMouse = UInt64(bitPattern: -1)
     public static let pointerFinger = UInt64(bitPattern: -2)
@@ -100,6 +102,7 @@ public enum ControlMessage: Equatable {
         case let .mouse(a, p, ab, b, m): d.append(103); d.append(a.rawValue); position(p); d.appendBE(ab.rawValue); d.appendBE(b.rawValue); d.appendBE(m)
         case let .switchHost(i): d.append(105); d.append(i ? 1 : 0)
         case .releasePreviousDisplay: d.append(106)
+        case let .setDensity(dpi): d.append(108); d.appendBE(Int32(clamping: dpi))
         case let .touchpadScroll(a, p, dx, dy):
             d.append(107); d.append(a.rawValue); position(p)
             d.appendBE(Int32(clamping: Int((Double(dx) * 1000).rounded()))); d.appendBE(Int32(clamping: Int((Double(dy) * 1000).rounded())))
@@ -179,7 +182,7 @@ public final class ControlQueue {
         condition.lock(); defer { condition.unlock() }
         guard !closed else { return }
         switch m {
-        case .setClipboard, .getClipboard, .setBitRate, .requestKeyFrame, .resetVideo, .scanFile, .startApp, .switchHost, .releasePreviousDisplay:
+        case .setClipboard, .getClipboard, .setBitRate, .requestKeyFrame, .resetVideo, .scanFile, .startApp, .switchHost, .releasePreviousDisplay, .setDensity:
             background.append(m)
         default:
             if m.isCoalescableMotion, let last = input.last, last.isCoalescableMotion {

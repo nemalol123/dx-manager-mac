@@ -181,6 +181,7 @@ public final class Session {
                 a.video.bitRate = b.video.bitRate; a.video.adaptiveBitRate = b.video.adaptiveBitRate
             }
             a.power.turnScreenOff = b.power.turnScreenOff
+            // DeX shell scale and density: the One UI 9 launcher drops its taskbar when the density changes live, so the display is recreated
             if a != b, current == .running {
                 dxlog("configuration needs a reconnection")
                 teardown(restore: false)
@@ -252,7 +253,7 @@ public final class Session {
         let c = resolved.config
         let match = c.display.resolutionMode == .matchWindow && c.display.mode != .overlay
         let cap = match && c.video.maxStreamSide > 0 ? c.video.maxStreamSide : 0
-        let size = match ? DisplayMath.displaySize(backing: wantedSize, retina: c.display.retinaScaling, scale: backing, maxSide: cap) : c.display.size.even
+        let size = match ? DisplayMath.displaySize(backing: wantedSize, retina: c.display.retinaScaling, scale: backing, maxSide: cap, shellScale: c.display.shellScale) : c.display.size.even
         // Keep the physical size of the interface when the display is capped below the window pixels
         let k = match ? Double(size.width) / Double(max(1, wantedSize.width)) : 1
         displayDPI = match ? DisplayMath.dpi(base: c.display.dpi, backingScale: backing * k, retina: true) : c.display.dpi
@@ -695,7 +696,7 @@ public final class Session {
     /// On the session queue: the display takes the size of the window (match-window resolution).
     private func applyWantedSize() {
         guard current == .running, config.display.resolutionMode == .matchWindow, config.display.mode != .overlay else { return }
-        let s = DisplayMath.displaySize(backing: wantedSize, retina: config.display.retinaScaling, scale: backing, maxSide: config.video.maxStreamSide)
+        let s = DisplayMath.displaySize(backing: wantedSize, retina: config.display.retinaScaling, scale: backing, maxSide: config.video.maxStreamSide, shellScale: config.display.shellScale)
         if s != displaySize {
             displaySize = s; queue.push(.resizeDisplay(s))
             let g = generation

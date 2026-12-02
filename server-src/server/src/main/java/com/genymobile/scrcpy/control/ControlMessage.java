@@ -40,6 +40,7 @@ public final class ControlMessage {
     public static final int TYPE_DXM_SWITCH_HOST = 105;
     public static final int TYPE_DXM_RELEASE_PREVIOUS_DISPLAY = 106;
     public static final int TYPE_DXM_TOUCHPAD_SCROLL = 107;
+    public static final int TYPE_DXM_SET_DENSITY = 108;
 
     public static final long SEQUENCE_INVALID = 0;
 

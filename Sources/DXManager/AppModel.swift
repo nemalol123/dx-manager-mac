@@ -308,6 +308,10 @@ final class AppModel: ObservableObject {
         refreshRunningApps()
         runningTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshRunningApps() } }
     }
+    /// Size of the DeX taskbar and desktop in percent (DeX reconnects to apply it).
+    var interfaceScale: Binding<Int> {
+        Binding(get: { self.settings.session.display.shellScale }, set: { self.settings.session.display.shellScale = $0 })
+    }
     func refreshRunningApps() { session?.runningApps { [weak self] in self?.runningApps = $0 } }
     func open(_ app: LauncherApp) { start(app.component, profile: settings.appProfiles[app.package] ?? .standard) }
     /// Brings an app window to the front (a minimized one comes back).

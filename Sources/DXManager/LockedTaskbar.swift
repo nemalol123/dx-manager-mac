@@ -13,9 +13,10 @@ struct LockedTaskbarView: View {
             let h = g.size.height, icon = max(18, h * 0.72)
             HStack(spacing: h * 0.25) {
                 HStack(spacing: h * 0.1) {
-                    key("chevron.backward", 4, tr("Back", "Назад"), h)
+                    // Same order as the DeX taskbar: recents, home, back
+                    key("line.3.horizontal", 187, tr("Recent apps", "Недавние"), h, rotated: true)
                     key("circle", 3, tr("Home", "Домой"), h)
-                    key("square.on.square", 187, tr("Recent apps", "Недавние"), h)
+                    key("chevron.backward", 4, tr("Back", "Назад"), h)
                 }
                 Divider().frame(height: h * 0.6)
                 HStack(spacing: h * 0.18) {
@@ -47,9 +48,10 @@ struct LockedTaskbarView: View {
         }
     }
 
-    private func key(_ symbol: String, _ code: Int32, _ help: String, _ h: CGFloat) -> some View {
+    private func key(_ symbol: String, _ code: Int32, _ help: String, _ h: CGFloat, rotated: Bool = false) -> some View {
         Button { model.pressKey(code) } label: {
-            Image(systemName: symbol).font(.system(size: h * 0.4, weight: .semibold)).frame(width: h * 0.95, height: h * 0.95).contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: h * 0.4, weight: .semibold)).rotationEffect(.degrees(rotated ? 90 : 0))
+                .frame(width: h * 0.95, height: h * 0.95).contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(help).accessibilityLabel(help)
     }

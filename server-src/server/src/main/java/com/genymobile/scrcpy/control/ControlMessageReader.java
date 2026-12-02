@@ -66,6 +66,8 @@ public class ControlMessageReader {
                 return parseScanFile();
             case ControlMessage.TYPE_DXM_SET_VIDEO_BIT_RATE:
                 return ControlMessage.createDxmSetVideoBitRate(dis.readInt());
+            case ControlMessage.TYPE_DXM_SET_DENSITY:
+                return ControlMessage.createDxmSetVideoBitRate(dis.readInt()).withType(type);
             case ControlMessage.TYPE_DXM_REQUEST_KEY_FRAME:
             case ControlMessage.TYPE_DXM_RELEASE_PREVIOUS_DISPLAY:
                 return ControlMessage.createEmpty(type);

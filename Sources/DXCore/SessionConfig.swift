@@ -129,7 +129,20 @@ public struct DisplayConfig: Codable, Equatable {
     /// Multiply the density by the backing scale of the Mac window (Retina-friendly).
     public var retinaScaling = true
     public var keepAppsOnClose = true
+    /// Size of the DeX taskbar and desktop in percent. One UI draws them in fixed pixels (a 56 px taskbar): fewer pixels per Mac
+    /// point make them bigger; the density follows, so apps keep their size. 100 % = Retina 1:1.
+    public var shellScale = 100
     public init() {}
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self), d = DisplayConfig()
+        mode = (try? c.decodeIfPresent(DisplayMode.self, forKey: .mode)) ?? nil ?? d.mode
+        resolutionMode = (try? c.decodeIfPresent(ResolutionMode.self, forKey: .resolutionMode)) ?? nil ?? d.resolutionMode
+        size = (try? c.decodeIfPresent(PixelSize.self, forKey: .size)) ?? nil ?? d.size
+        dpi = (try? c.decodeIfPresent(Int.self, forKey: .dpi)) ?? nil ?? d.dpi
+        retinaScaling = (try? c.decodeIfPresent(Bool.self, forKey: .retinaScaling)) ?? nil ?? d.retinaScaling
+        keepAppsOnClose = (try? c.decodeIfPresent(Bool.self, forKey: .keepAppsOnClose)) ?? nil ?? d.keepAppsOnClose
+        shellScale = (try? c.decodeIfPresent(Int.self, forKey: .shellScale)) ?? nil ?? d.shellScale
+    }
 }
 
 public struct PowerConfig: Codable, Equatable {
@@ -397,14 +410,20 @@ public struct ServerCommand {
 
 public enum DisplayMath {
     /// Android density for a window: the base density scaled by the Retina factor.
+    /// Interface scales offered for DeX (base density 160 = 100 %).
+    public static let interfaceScales = [100, 125, 150, 200]
+    public static func baseDPI(scale: Int) -> Int { 160 * scale / 100 }
+    public static func scale(baseDPI: Int) -> Int { Int((Double(baseDPI) * 100 / 160).rounded()) }
     public static func dpi(base: Int, backingScale: Double, retina: Bool) -> Int {
         max(72, min(640, Int((Double(base) * (retina ? backingScale : 1)).rounded())))
     }
 
     /// Size of the Android display for a window whose backing store is `backing` pixels.
-    public static func displaySize(backing: PixelSize, retina: Bool, scale: Double, maxSide: Int) -> PixelSize {
+    public static func displaySize(backing: PixelSize, retina: Bool, scale: Double, maxSide: Int, shellScale: Int = 100) -> PixelSize {
         var s = backing
-        if !retina && scale > 1 { s = PixelSize(Int(Double(s.width) / scale), Int(Double(s.height) / scale)) }
+        // Pixels per Mac point: the backing scale (Retina 1:1), divided by the DeX shell scale, never below 1
+        let r = retina ? max(1, scale * 100 / Double(max(100, shellScale))) : 1
+        if scale > r { s = PixelSize(Int(Double(s.width) * r / scale), Int(Double(s.height) * r / scale)) }
         s = PixelSize(max(640, s.width), max(360, s.height))
         return maxSide > 0 ? s.fitting(maxSide: maxSide) : s.even
     }

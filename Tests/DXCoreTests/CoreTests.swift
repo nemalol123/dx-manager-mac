@@ -552,6 +552,14 @@ final class TaskbarTests: XCTestCase {
         XCTAssertEqual(apps.map(\.visible), [true, false])
         XCTAssertEqual(apps.first?.package, "com.android.settings")
         XCTAssertEqual(RunningApp.parse(dump, display: 28), [])
-        XCTAssertEqual(LockedTaskbar.height(dpi: 320), 56)
+        XCTAssertEqual(LockedTaskbar.heightPx, 56)
+        XCTAssertEqual([UInt8](ControlMessage.setDensity(400).encode()), [108, 0, 0, 1, 144])
+        // Retina window 1512×949 pt: 100 % = 1:1, 125 % = 1.6 px per point, 200 % = 1 px per point (56 px taskbar = 56 pt)
+        XCTAssertEqual(DisplayMath.displaySize(backing: PixelSize(3024, 1898), retina: true, scale: 2, maxSide: 0), PixelSize(3024, 1898))
+        XCTAssertEqual(DisplayMath.displaySize(backing: PixelSize(3024, 1898), retina: true, scale: 2, maxSide: 0, shellScale: 125), PixelSize(2418, 1518))
+        XCTAssertEqual(DisplayMath.displaySize(backing: PixelSize(3024, 1898), retina: true, scale: 2, maxSide: 0, shellScale: 200), PixelSize(1512, 948))
+        XCTAssertEqual(DisplayMath.displaySize(backing: PixelSize(3024, 1898), retina: false, scale: 2, maxSide: 0, shellScale: 150), PixelSize(1512, 948))
+        let old = try! JSONDecoder().decode(DisplayConfig.self, from: Data(#"{"dpi":176,"mode":"desktop"}"#.utf8))
+        XCTAssertEqual(old.dpi, 176); XCTAssertEqual(old.shellScale, 100)
     }
 }

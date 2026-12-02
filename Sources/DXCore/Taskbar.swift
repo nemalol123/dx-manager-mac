@@ -60,6 +60,6 @@ public struct RunningApp: Identifiable, Equatable {
 }
 
 public enum LockedTaskbar {
-    /// Height of the DeX taskbar in display pixels (One UI 9 reserves 28 dp at the bottom).
-    public static func height(dpi: Int) -> Int { 28 * dpi / 160 }
+    /// Height of the DeX taskbar in display pixels: One UI 9 draws it 56 px high whatever the density (measured at 320 and 400 dpi).
+    public static let heightPx = 56
 }

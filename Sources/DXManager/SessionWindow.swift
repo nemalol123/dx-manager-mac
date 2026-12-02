@@ -406,7 +406,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         guard d.width > 0, d.height > 0, b.width > 0 else { return }
         let k = min(b.width / CGFloat(d.width), b.height / CGFloat(d.height))
         let w = CGFloat(d.width) * k, h = CGFloat(d.height) * k
-        let bar = max(24, CGFloat(LockedTaskbar.height(dpi: s.displayDPI)) * k)
+        let bar = max(24, CGFloat(LockedTaskbar.heightPx) * k)
         taskbar.frame = NSRect(x: (b.width - w) / 2, y: (b.height - h) / 2, width: w, height: bar)
     }
     func windowDidResize(_ n: Notification) {
