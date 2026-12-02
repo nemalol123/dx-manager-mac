@@ -84,6 +84,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
     private Thread keepActiveThread;
 
     private UhidManager uhidManager;
+    private volatile boolean uhidDisplayChanged;
 
     private final boolean camera;
     private final int displayId;
@@ -168,6 +169,10 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
     public void onNewVirtualDisplay(int virtualDisplayId, PositionMapper positionMapper) {
         DisplayData data = new DisplayData(virtualDisplayId, positionMapper);
         DisplayData old = this.displayData.getAndSet(data);
+        if (old != null && old.virtualDisplayId != virtualDisplayId) {
+            // DX Manager: the display was replaced, the UHID devices must be associated with the new one (the client recreates them)
+            uhidDisplayChanged = true;
+        }
         if (old == null) {
             // The very first time the Controller is notified of a new virtual display
             synchronized (displayDataAvailable) {
@@ -181,6 +186,11 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
     }
 
     private UhidManager getUhidManager() {
+        if (uhidDisplayChanged && uhidManager != null) {
+            uhidManager.closeAll();
+            uhidManager = null;
+        }
+        uhidDisplayChanged = false;
         if (uhidManager == null) {
             int uhidDisplayId = displayId;
             if (Build.VERSION.SDK_INT >= AndroidVersions.API_35_ANDROID_15) {
@@ -348,6 +358,16 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                     surfaceCapture.getCaptureControl().requestKeyFrame();
                 }
                 return true;
+            case ControlMessage.TYPE_DXM_SWITCH_HOST:
+                if (surfaceCapture instanceof NewDisplayCapture) {
+                    ((NewDisplayCapture) surfaceCapture).switchHost(msg.getOn());
+                }
+                return true;
+            case ControlMessage.TYPE_DXM_RELEASE_PREVIOUS_DISPLAY:
+                if (surfaceCapture instanceof NewDisplayCapture) {
+                    ((NewDisplayCapture) surfaceCapture).releasePreviousDisplay();
+                }
+                return true;
             case ControlMessage.TYPE_DXM_PING:
                 if (sender != null) {
                     sender.send(DeviceMessage.createDxmPong(msg.getSequence(), System.nanoTime() / 1000));
@@ -355,6 +375,10 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                 return true;
             default:
                 // fall through
+        }
+
+        if (!camera && isInput(type) && surfaceCapture instanceof NewDisplayCapture && ((NewDisplayCapture) surfaceCapture).mustDropInput()) {
+            return true;
         }
 
         if (!camera) {
@@ -464,6 +488,21 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         }
 
         throw new AssertionError("Unexpected message type: " + type);
+    }
+
+    private static boolean isInput(int type) {
+        switch (type) {
+            case ControlMessage.TYPE_INJECT_KEYCODE:
+            case ControlMessage.TYPE_INJECT_TEXT:
+            case ControlMessage.TYPE_INJECT_TOUCH_EVENT:
+            case ControlMessage.TYPE_INJECT_SCROLL_EVENT:
+            case ControlMessage.TYPE_UHID_INPUT:
+            case ControlMessage.TYPE_DXM_INJECT_MOUSE_EVENT:
+            case ControlMessage.TYPE_DXM_INJECT_SCROLL_EVENT:
+                return true;
+            default:
+                return false;
+        }
     }
 
     private boolean injectKeycode(int action, int keycode, int repeat, int metaState) {

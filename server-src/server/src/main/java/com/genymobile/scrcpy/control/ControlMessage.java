@@ -37,6 +37,8 @@ public final class ControlMessage {
     public static final int TYPE_DXM_PING = 102;
     public static final int TYPE_DXM_INJECT_MOUSE_EVENT = 103;
     public static final int TYPE_DXM_INJECT_SCROLL_EVENT = 104;
+    public static final int TYPE_DXM_SWITCH_HOST = 105;
+    public static final int TYPE_DXM_RELEASE_PREVIOUS_DISPLAY = 106;
 
     public static final long SEQUENCE_INVALID = 0;
 
@@ -232,6 +234,11 @@ public final class ControlMessage {
         msg.type = TYPE_DXM_INJECT_SCROLL_EVENT;
         msg.metaState = metaState;
         return msg;
+    }
+
+    ControlMessage withType(int newType) {
+        this.type = newType;
+        return this;
     }
 
     public int getType() {

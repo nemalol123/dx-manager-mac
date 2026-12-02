@@ -46,7 +46,7 @@ public class NewDisplayCapture extends SurfaceCapture {
     private final VirtualDisplayListener vdListener;
     private final NewDisplay newDisplay;
 
-    private final DisplayMonitor displayMonitor = new DisplayMonitor();
+    private DisplayMonitor displayMonitor = new DisplayMonitor();
 
     private AffineMatrix displayTransform;
     private AffineMatrix eventTransform;
@@ -67,6 +67,15 @@ public class NewDisplayCapture extends SurfaceCapture {
     private final float refreshRate;
     private final boolean alwaysUnlocked;
     private final boolean ownPowerGroup;
+    private final int vdmAssociation;
+    private VirtualDeviceHost vdmHost;
+    // DX Manager: the display may be replaced during the session (desktop display <-> virtual device display)
+    private boolean useVdm;
+    private final boolean autoSwitch;
+    private AutoSwitcher autoSwitcher;
+    private Boolean pendingSwitch;
+    private VirtualDisplay previousDisplay;
+    private VirtualDeviceHost previousHost;
 
     private VideoConstraints videoConstraints;
 
@@ -101,6 +110,9 @@ public class NewDisplayCapture extends SurfaceCapture {
         this.refreshRate = options.getDxmRefreshRate();
         this.alwaysUnlocked = options.getDxmAlwaysUnlocked();
         this.ownPowerGroup = options.getDxmOwnPowerGroup();
+        this.vdmAssociation = options.getDxmVdmAssociation();
+        this.autoSwitch = vdmAssociation >= 0 && options.getDxmAutoSwitch();
+        this.useVdm = vdmAssociation >= 0 && (autoSwitch ? !AutoSwitcher.phoneInUse() : options.getDxmStartVdm());
     }
 
     @Override
@@ -255,9 +267,23 @@ public class NewDisplayCapture extends SurfaceCapture {
                     }
                 }
             }
-            VirtualDisplay vd = ServiceManager.getDisplayManager()
-                    .createNewVirtualDisplay(displayName, displaySize.getWidth(), displaySize.getHeight(), dpi, surface, flags, refreshRate);
+            VirtualDisplay vd;
+            if (useVdm) {
+                // The virtual device decides the display group and the keyguard behaviour; a public display without OWN_CONTENT_ONLY would
+                // become a mirror
+                flags &= ~(VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED | VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP);
+                flags |= VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
+                vdmHost = VirtualDeviceHost.create(vdmAssociation, "DX Manager", alwaysUnlocked);
+                vd = vdmHost.createDisplay(displayName, displaySize.getWidth(), displaySize.getHeight(), dpi, surface, flags, refreshRate);
+            } else {
+                vd = ServiceManager.getDisplayManager()
+                        .createNewVirtualDisplay(displayName, displaySize.getWidth(), displaySize.getHeight(), dpi, surface, flags, refreshRate);
+            }
             setCurrentVirtualDisplay(vd); // used for client resize
+            if (autoSwitch && autoSwitcher == null) {
+                autoSwitcher = new AutoSwitcher(this);
+                autoSwitcher.start();
+            }
             int virtualDisplayId = vd.getDisplay().getDisplayId();
             Ln.i("New display: " + displaySize.getWidth() + "x" + displaySize.getHeight() + "/" + dpi + " (id=" + virtualDisplayId + ")");
 
@@ -296,6 +322,22 @@ public class NewDisplayCapture extends SurfaceCapture {
             surface = glRunner.start(physicalSize, videoSize, surface);
         }
 
+        synchronized (this) {
+            if (pendingSwitch != null && virtualDisplay != null) {
+                // Keep the previous display (and its apps) until the client has moved them to the new one
+                releasePreviousDisplay();
+                previousDisplay = virtualDisplay;
+                previousHost = vdmHost;
+                displayMonitor.stopAndRelease();
+                displayMonitor = new DisplayMonitor();
+                virtualDisplay = null;
+                vdmHost = null;
+                useVdm = pendingSwitch;
+                pendingSwitch = null;
+                Ln.i("Switching to a " + (useVdm ? "virtual device display" : "desktop display"));
+            }
+        }
+
         if (virtualDisplay == null) {
             startNew(surface);
         } else {
@@ -316,8 +358,53 @@ public class NewDisplayCapture extends SurfaceCapture {
         }
     }
 
+    /** DX Manager: replace the display by one hosted on the virtual device ({@code vdm}) or by a desktop display. */
+    public synchronized void switchHost(boolean vdm) {
+        if (vdm && vdmAssociation < 0) {
+            Ln.w("No virtual device association: cannot switch");
+            return;
+        }
+        if (vdm == useVdm && pendingSwitch == null) {
+            return;
+        }
+        pendingSwitch = vdm;
+        getCaptureControl().reset(CaptureControl.RESET_REASON_CLIENT_RESET);
+    }
+
+    public synchronized boolean isUsingVdm() {
+        return pendingSwitch != null ? pendingSwitch : useVdm;
+    }
+
+    public synchronized boolean isSwitching() {
+        return pendingSwitch != null;
+    }
+
+    /**
+     * While the phone sleeps and the desktop display (in the power group of the phone) is still shown, injected input would wake the phone
+     * up: it is dropped until the display has been switched.
+     */
+    public boolean mustDropInput() {
+        return autoSwitch && !isUsingVdm() && !AutoSwitcher.lastPhoneInUse();
+    }
+
+    public synchronized void releasePreviousDisplay() {
+        if (previousDisplay != null) {
+            previousDisplay.release();
+            previousDisplay = null;
+            Ln.i("Previous display released");
+        }
+        if (previousHost != null) {
+            previousHost.close();
+            previousHost = null;
+        }
+    }
+
     @Override
     public void release() {
+        if (autoSwitcher != null) {
+            autoSwitcher.stop();
+        }
+        releasePreviousDisplay();
         displayMonitor.stopAndRelease();
 
         if (debouncer != null) {
@@ -330,6 +417,10 @@ public class NewDisplayCapture extends SurfaceCapture {
                 virtualDisplay.release();
                 setCurrentVirtualDisplay(null);
             }
+        }
+        if (vdmHost != null) {
+            vdmHost.close();
+            vdmHost = null;
         }
     }
 

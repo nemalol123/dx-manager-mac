@@ -67,7 +67,10 @@ public class ControlMessageReader {
             case ControlMessage.TYPE_DXM_SET_VIDEO_BIT_RATE:
                 return ControlMessage.createDxmSetVideoBitRate(dis.readInt());
             case ControlMessage.TYPE_DXM_REQUEST_KEY_FRAME:
+            case ControlMessage.TYPE_DXM_RELEASE_PREVIOUS_DISPLAY:
                 return ControlMessage.createEmpty(type);
+            case ControlMessage.TYPE_DXM_SWITCH_HOST:
+                return ControlMessage.createSetDisplayPower(dis.readUnsignedByte() != 0).withType(type);
             case ControlMessage.TYPE_DXM_PING:
                 return ControlMessage.createDxmPing(dis.readLong());
             case ControlMessage.TYPE_DXM_INJECT_MOUSE_EVENT: {

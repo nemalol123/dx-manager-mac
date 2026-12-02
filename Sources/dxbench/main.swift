@@ -36,7 +36,8 @@ config.video.operatingRate = args.int("oprate", 0)
 config.power.turnScreenOff = args["screenoff"] == "1"
 config.audio.source = args["audio"] == "1" ? .output : .off
 config.power.keepRunningWhenLocked = args["locked"] != "0"
-if args["owngroup"] == "1" { config.power.independentFromPhone = true }
+config.power.independentFromPhone = args["indep"] == "1"
+config.power.autoSwitch = args["auto"] == "1"
 config.connection.autoReconnect = args["reconnect"] == "1"
 let wh = (args["size"] ?? "1920x1080").split(separator: "x").compactMap { Int($0) }
 let size = PixelSize(wh[0], wh[1])

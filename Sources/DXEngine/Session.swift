@@ -20,20 +20,30 @@ public enum SessionRules {
     public enum StartBlocker: Equatable { case locked, asleep, unauthorized, offline }
 
     /// A session is never started over the keyguard: it would show an unlocked desktop of a locked phone.
-    public static func blocker(device: ADBDevice?, phone: PhoneStatus) -> StartBlocker? {
+    /// `independent`: the display has its own power state. `overLock`: the owner allowed DeX over the keyguard.
+    public static func blocker(device: ADBDevice?, phone: PhoneStatus, independent: Bool = false, overLock: Bool = false) -> StartBlocker? {
         guard let device else { return .offline }
         if device.state == "unauthorized" { return .unauthorized }
         if !device.isReady { return .offline }
+        if independent && overLock { return nil }
         if phone.locked == true { return .locked }
-        if phone.wakefulness == .asleep || phone.wakefulness == .dozing { return .asleep }
+        if !independent && (phone.wakefulness == .asleep || phone.wakefulness == .dozing) { return .asleep }
         return nil
     }
 
-    public static func afterPoll(_ state: SessionState, phone: PhoneStatus, keepRunningWhenLocked: Bool = false) -> SessionState {
+    public static func afterPoll(_ state: SessionState, phone: PhoneStatus, keepRunningWhenLocked: Bool = false, independent: Bool = false) -> SessionState {
         guard state == .running || { if case .paused = state { return true } else { return false } }() else { return state }
+        if independent && keepRunningWhenLocked { return .running }
+        if independent { return phone.locked == true ? .paused(.phoneLocked) : .running }
         if phone.wakefulness == .asleep || phone.wakefulness == .dozing { return .paused(.phoneAsleep) }
         if phone.locked == true && !keepRunningWhenLocked { return .paused(.phoneLocked) }
         return phone.wakefulness == .unknown ? state : .running
+    }
+
+    /// Display wanted by automatic switching: the windowed desktop needs an awake, unlocked phone.
+    public static func wantsIndependent(_ p: PhoneStatus) -> Bool? {
+        guard p.wakefulness != .unknown, let locked = p.locked else { return nil }
+        return !(p.wakefulness == .awake && !locked)
     }
 
     public enum LockAction: Equatable { case none, wake, blankPanel }
@@ -219,7 +229,9 @@ public final class Session {
         try adb.ensureServer()
         let device = try adb.devices().first { $0.serial == serial }
         if let device, device.isReady { phone = PhoneStatus.parse(try adb.shell(serial, PhoneStatus.command, timeout: 12).stdout) }
-        switch SessionRules.blocker(device: device, phone: phone) {
+        let autoSwitch = config.power.autoSwitch && config.power.keepRunningWhenLocked && info.supportsDesktopDisplay && config.display.mode == .desktop
+        let independent = (config.power.independentFromPhone || autoSwitch) && info.supportsDesktopDisplay
+        switch SessionRules.blocker(device: device, phone: phone, independent: independent, overLock: config.power.keepRunningWhenLocked) {
         case .locked: set(.paused(.phoneLocked)); waitForUnlock(g); return
         case .asleep: set(.paused(.phoneAsleep)); waitForUnlock(g); return
         case .unauthorized: throw DXError.device("USB debugging is not authorized: unlock the phone and allow this Mac")
@@ -247,16 +259,41 @@ public final class Session {
             displayID = overlay
         }
         set(.preparing("Starting DeX"))
-        let cmd = ServerCommand(config: c, scid: UInt32.random(in: 1...0x7FFF_FFFF), size: size, dpi: displayDPI, overlayDisplayID: overlay, wifi: isWiFi)
+        var cmd = ServerCommand(config: c, scid: UInt32.random(in: 1...0x7FFF_FFFF), size: size, dpi: displayDPI, overlayDisplayID: overlay, wifi: isWiFi)
+        if independent && overlay == nil {
+            do {
+                cmd.vdmAssociation = try CompanionAssociation.ensure(adb, journal: state.journalRef, device: deviceID, serial: serial)
+                cmd.startIndependent = autoSwitch ? (SessionRules.wantsIndependent(phone) ?? false) : true
+                hostIndependent = false; switching = false
+            } catch {
+                notes.append("Independent display unavailable (\(error.localizedDescription)): DeX shares the power state of the phone")
+            }
+        }
         let conn = ScrcpyConnection(adb: adb, serial: serial, command: cmd)
         connection = conn
-        conn.onServerLine = { dxlog("phone: " + $0) }
+        conn.onServerLine = { [weak self] line in
+            dxlog("phone: " + line)
+            // The phone decides the automatic switches (it sees sleep and lock at once); the client moves the apps
+            guard let self, line.contains("Switching to a") || line.contains("Virtual device created") else { return }
+            self.work.async {
+                guard self.generation == g else { return }
+                if line.contains("Switching to a virtual device display") { self.hostIndependent = true; self.switching = true }
+                else if line.contains("Switching to a desktop display") { self.hostIndependent = false; self.switching = true }
+                else if !self.switching { self.hostIndependent = true }
+                if self.switching { dxlog(self.hostIndependent ? "phone asleep or locked: DeX moves to the independent display" : "phone unlocked: DeX moves back to the desktop") }
+            }
+        }
         conn.onNewDisplay = { [weak self] size, dpi, id in
             self?.work.async {
                 guard let self, self.generation == g else { return }
+                if let old = self.displayID, old != id, self.switching {
+                    self.displayID = id; self.displayDPI = dpi; self.displaySize = size
+                    self.finishSwitch(from: old, to: id, g: g)
+                    return
+                }
                 self.displayID = id; self.displayDPI = dpi; self.displaySize = size
                 DispatchQueue.main.async { self.onInfo?() }
-                if c.display.mode == .desktop { self.settle(display: id, g: g, tries: 8) }
+                if c.display.mode == .desktop && !self.hostIndependent { self.settle(display: id, g: g, tries: 8) }
             }
         }
         try conn.open(server: serverData)
@@ -383,7 +420,7 @@ public final class Session {
             policy.reset()
             stats.resetRolling()
             set(.running)
-            if config.power.turnScreenOff {
+            if config.power.turnScreenOff && !(config.power.independentFromPhone && info.supportsDesktopDisplay) {
                 // The stream must be established first: the phone must be awake when the display is created
                 work.asyncAfter(deadline: .now() + 0.8) { [self] in if g == generation { setPhoneScreen(on: false) } }
             }
@@ -480,9 +517,10 @@ public final class Session {
                 guard g == self.generation else { return }
                 let wasLocked = self.phone.locked == true
                 self.phone = p
-                if self.config.power.keepRunningWhenLocked && self.config.power.manageLockedScreen { self.followLock(p, wasLocked: wasLocked) }
+                if self.config.power.keepRunningWhenLocked && self.config.power.manageLockedScreen && !self.config.power.independentFromPhone { self.followLock(p, wasLocked: wasLocked) }
                 let before = self.current
-                let after = SessionRules.afterPoll(before, phone: p, keepRunningWhenLocked: self.config.power.keepRunningWhenLocked)
+                let independent = (self.config.power.independentFromPhone || self.config.power.autoSwitch) && self.connection?.command.vdmAssociation != nil
+                let after = SessionRules.afterPoll(before, phone: p, keepRunningWhenLocked: self.config.power.keepRunningWhenLocked, independent: independent)
                 if after != before {
                     self.set(after)
                     if case .paused = after {
@@ -496,6 +534,42 @@ public final class Session {
         }
         timer.resume()
         timers.append(timer)
+    }
+
+    // MARK: Automatic switching between the desktop display and the independent display
+
+    public private(set) var hostIndependent = false
+    private var switching = false
+
+    private static let shellDesk = "dumpsys activity service SystemUIService WMShell desktopmode "
+
+    /// Moves the apps of the previous display to the new one, then releases the previous display.
+    private func finishSwitch(from old: Int, to new: Int, g: Int) {
+        let toDesktop = !hostIndependent
+        var moved = 0
+        let apps = AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: old)
+            .filter { $0.description.contains("type=standard") && !$0.description.contains("name=") && !$0.description.contains("ResolverActivity") }
+        for t in apps {
+            if !toDesktop && t.mode == "freeform" { _ = try? adb.shell(serial, Self.shellDesk + "moveTaskOutOfDesk \(t.id)", timeout: 5) }
+            if (try? adb.shell(serial, "am display move-stack \(t.id) \(new)", timeout: 5))?.ok == true { moved += 1 }
+        }
+        if toDesktop && !apps.isEmpty {
+            // The desk of the new display is created by the system shell a moment after the display
+            var desk: AndroidTask?
+            for _ in 0..<10 {
+                desk = AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: new).first { $0.isDesk }
+                if desk != nil { break }
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            if let desk { for t in apps { _ = try? adb.shell(serial, Self.shellDesk + "moveTaskToDesk \(t.id) \(desk.id)", timeout: 5) } }
+        }
+        queue.push(.releasePreviousDisplay)
+        hidDevices = []
+        createHID()
+        switching = false
+        dxlog("moved \(moved) app(s) to the \(toDesktop ? "desktop" : "independent display")")
+        if toDesktop { settle(display: new, g: g, tries: 6) }
+        DispatchQueue.main.async { self.onInfo?() }
     }
 
     private var lockedSince: Double?

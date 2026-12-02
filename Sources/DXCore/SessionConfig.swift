@@ -134,12 +134,15 @@ public struct DisplayConfig: Codable, Equatable {
 
 public struct PowerConfig: Codable, Equatable {
     public var turnScreenOff = false
-    /// On One UI 9 the DeX display always shares the power state of the phone (Samsung ignores VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP), so
-    /// this only has an effect on firmwares that honour it.
+    /// The DeX display lives on a virtual device with its own power state: the phone sleeps, locks and uses its screen normally.
+    /// One UI 9 shows no desktop windows and no taskbar on such a display (apps are full screen).
     public var independentFromPhone = false
     /// DeX keeps running while the phone is locked (the virtual display is shown without the keyguard; the phone itself stays locked).
     /// Opt-in: whoever uses the Mac then controls the phone apps while the phone is locked.
     public var keepRunningWhenLocked = false
+    /// Full DeX while the phone is awake and unlocked; the independent display (same apps, full screen) while it sleeps or is locked.
+    /// Needs `keepRunningWhenLocked`.
+    public var autoSwitch = false
     /// Wake a sleeping locked phone and switch its lit lock screen off. Off: the phone screen is never touched by the application.
     public var manageLockedScreen = false
     public var keepActive = true
@@ -151,7 +154,7 @@ public struct PowerConfig: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self), d = PowerConfig()
         func v(_ k: CodingKeys, _ f: Bool) -> Bool { ((try? c.decodeIfPresent(Bool.self, forKey: k)) ?? nil) ?? f }
         turnScreenOff = v(.turnScreenOff, d.turnScreenOff); independentFromPhone = v(.independentFromPhone, d.independentFromPhone)
-        keepRunningWhenLocked = v(.keepRunningWhenLocked, d.keepRunningWhenLocked); manageLockedScreen = v(.manageLockedScreen, d.manageLockedScreen); keepActive = v(.keepActive, d.keepActive)
+        keepRunningWhenLocked = v(.keepRunningWhenLocked, d.keepRunningWhenLocked); autoSwitch = v(.autoSwitch, d.autoSwitch); manageLockedScreen = v(.manageLockedScreen, d.manageLockedScreen); keepActive = v(.keepActive, d.keepActive)
         preventSleep = v(.preventSleep, d.preventSleep); restoreScreen = v(.restoreScreen, d.restoreScreen)
         restorePowerSettings = v(.restorePowerSettings, d.restorePowerSettings)
     }
@@ -292,6 +295,10 @@ public struct ServerCommand {
     public var overlayDisplayID: Int?
     public var wifi: Bool
     public var extensions = true
+    /// Companion association hosting the display on a virtual device.
+    public var vdmAssociation: Int?
+    /// Start on the virtual device display.
+    public var startIndependent = false
 
     public init(config: SessionConfig, scid: UInt32, size: PixelSize, dpi: Int, overlayDisplayID: Int? = nil, wifi: Bool) {
         self.config = config; self.scid = scid; self.size = size; self.dpi = dpi; self.overlayDisplayID = overlayDisplayID; self.wifi = wifi
@@ -335,7 +342,7 @@ public struct ServerCommand {
             let s = size.even
             r.append("new_display=\(s.width)x\(s.height)/\(dpi)")
             r.append("dxm_desktop_mode=\(d.mode == .desktop)")
-            if p.independentFromPhone { r.append("dxm_own_power_group=true") }
+            if let a = vdmAssociation { r.append("dxm_vdm_association=\(a)"); if startIndependent { r.append("dxm_start_vdm=true") }; if config.power.autoSwitch { r.append("dxm_auto_switch=true") } }
             if p.keepRunningWhenLocked { r.append("dxm_always_unlocked=true") }
             r.append("dxm_refresh_rate=\(v.maxFPS)")
             if d.resolutionMode == .matchWindow { r.append("flex_display=true") }
@@ -347,7 +354,8 @@ public struct ServerCommand {
             r.append("audio_codec=raw"); r.append("audio_source=\(a.source.rawValue)")
             if a.source == .playback && a.alsoOnPhone { r.append("audio_dup=true") }
         }
-        if p.keepActive { r.append("keep_active=true") }
+        // With automatic switching the phone must be able to fall asleep: keep_active would keep it awake for ever
+        if p.keepActive && !(p.autoSwitch && vdmAssociation != nil) { r.append("keep_active=true") }
         // stay_on_while_plugged_in only has an effect while charging
         // `keep_active` already keeps the phone awake; `stay_on_while_plugged_in` (a global setting) is only changed if explicitly asked
         if p.preventSleep && !p.keepActive && !wifi { r.append("stay_awake=true") }

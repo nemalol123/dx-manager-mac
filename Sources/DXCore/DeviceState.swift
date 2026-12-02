@@ -2,7 +2,7 @@ import Foundation
 
 /// A phone setting changed by the application, with everything needed to put it back.
 public struct SettingChange: Codable, Equatable {
-    public enum Kind: String, Codable { case setting, compat }
+    public enum Kind: String, Codable { case setting, compat, association }
     public var kind: Kind
     public var namespace: String
     public var key: String
@@ -57,6 +57,7 @@ public final class StateJournal {
 public final class DeviceStateManager {
     private let adb: ADBShell
     private let journal: StateJournal
+    public var journalRef: StateJournal { journal }
     public init(adb: ADBShell, journal: StateJournal) { self.adb = adb; self.journal = journal }
 
     static let namespaces: Set<String> = ["global", "system", "secure"]
@@ -96,7 +97,9 @@ public final class DeviceStateManager {
         var restored: [SettingChange] = [], failed: [SettingChange] = []
         for c in journal.pending(device).reversed() where c.temporary || includePersistent {
             do {
-                if c.kind == .compat {
+                if c.kind == .association {
+                    try CompanionAssociation.remove(adb, serial: serial)
+                } else if c.kind == .compat {
                     let r = try adb.shell(serial, "am compat reset \(c.key) \(c.namespace)")
                     guard r.ok else { throw DXError.device(r.stderr) }
                 } else {
@@ -233,5 +236,43 @@ public struct AppLauncher {
         w *= s; h *= s
         let l = Int((Double(display.width) - w) / 2), t = Int((Double(display.height) - h) / 2)
         return (l, t, l + Int(w), t + Int(h))
+    }
+}
+
+/// Companion device association owned by `com.android.shell`, which allows the server to create a virtual device for the DeX display.
+/// Identified by a fixed locally administered MAC address, so that the phone's other associations (Smart View, Android Auto…) are never touched.
+public enum CompanionAssociation {
+    public static let mac = "02:44:58:4d:00:01"
+    static let package = "com.android.shell"
+    static let profile = "android.app.role.COMPANION_DEVICE_APP_STREAMING"
+
+    /// Ids of our associations in `cmd companiondevice list`.
+    public static func parse(_ text: String) -> [Int] {
+        text.components(separatedBy: "Association{").dropFirst().compactMap { a in
+            guard a.contains("mPackageName='\(package)'"), a.lowercased().contains("mdevicemacaddress=\(mac)") else { return nil }
+            return a.range(of: #"mId=(\d+)"#, options: .regularExpression).flatMap { Int(a[$0].dropFirst(4)) }
+        }
+    }
+
+    public static func find(_ adb: ADBShell, serial: String, user: Int = 0) throws -> Int? {
+        parse(try adb.shell(serial, "cmd companiondevice list \(user)").stdout).min()
+    }
+
+    /// Returns the association id, creating it when needed (and recording it in the journal before).
+    public static func ensure(_ adb: ADBShell, journal: StateJournal, device: String, serial: String, user: Int = 0) throws -> Int {
+        let entry = SettingChange(kind: .association, namespace: package, key: "companion-association", original: nil, applied: mac, temporary: false)
+        // Recorded even when it already exists, so that "Undo everything on the phone" always removes it
+        try journal.record(device, entry)
+        if let id = try find(adb, serial: serial, user: user) { return id }
+        _ = try adb.shell(serial, "cmd companiondevice associate \(user) \(package) \(mac) \(profile)")
+        guard let id = try find(adb, serial: serial, user: user) else { throw DXError.device("The phone refused the companion association") }
+        return id
+    }
+
+    public static func remove(_ adb: ADBShell, serial: String, user: Int = 0) throws {
+        for _ in 0..<5 {
+            guard try find(adb, serial: serial, user: user) != nil else { return }
+            _ = try adb.shell(serial, "cmd companiondevice disassociate \(user) \(package) \(mac)")
+        }
     }
 }

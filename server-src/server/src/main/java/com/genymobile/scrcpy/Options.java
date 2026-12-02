@@ -77,6 +77,10 @@ public class Options {
     private boolean dxmAlwaysUnlocked;
     // The virtual display has its own power state: the phone may sleep while it stays on
     private boolean dxmOwnPowerGroup;
+    // Companion association used to host the display on a virtual device (-1: plain virtual display)
+    private int dxmVdmAssociation = -1;
+    private boolean dxmStartVdm;
+    private boolean dxmAutoSwitch;
 
     private boolean keepActive;
     private boolean ignoreVideoEncoderConstraints;
@@ -300,6 +304,18 @@ public class Options {
         return dxmOwnPowerGroup;
     }
 
+    public boolean getDxmAutoSwitch() {
+        return dxmAutoSwitch;
+    }
+
+    public boolean getDxmStartVdm() {
+        return dxmStartVdm;
+    }
+
+    public int getDxmVdmAssociation() {
+        return dxmVdmAssociation;
+    }
+
     public boolean getDxmExtensions() {
         return dxmExtensions;
     }
@@ -382,6 +398,15 @@ public class Options {
                     break;
                 case "dxm_own_power_group":
                     options.dxmOwnPowerGroup = Boolean.parseBoolean(value);
+                    break;
+                case "dxm_auto_switch":
+                    options.dxmAutoSwitch = Boolean.parseBoolean(value);
+                    break;
+                case "dxm_start_vdm":
+                    options.dxmStartVdm = Boolean.parseBoolean(value);
+                    break;
+                case "dxm_vdm_association":
+                    options.dxmVdmAssociation = Integer.parseInt(value);
                     break;
                 case "dxm_ext":
                     options.dxmExtensions = Boolean.parseBoolean(value);

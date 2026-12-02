@@ -72,6 +72,14 @@ final class CommandTests: XCTestCase {
         XCTAssertTrue(a.contains("display_id=7")); XCTAssertFalse(a.contains { $0.hasPrefix("new_display") })
         XCTAssertEqual(OverlayDisplayController.value(size: PixelSize(1600, 900), dpi: 150), "1600x900/150,hdmi")
     }
+    func testVirtualDeviceArgument() {
+        var c = cmd(); c.vdmAssociation = 6
+        XCTAssertTrue(c.arguments.contains("dxm_vdm_association=6")); XCTAssertFalse(cmd().arguments.contains { $0.contains("vdm") })
+        XCTAssertFalse(c.arguments.contains("dxm_start_vdm=true")); c.startIndependent = true; XCTAssertTrue(c.arguments.contains("dxm_start_vdm=true"))
+        var a = cmd { $0.power.autoSwitch = true }; a.vdmAssociation = 6
+        XCTAssertFalse(a.arguments.contains("keep_active=true"), "the phone must be able to fall asleep"); XCTAssertTrue(a.arguments.contains("dxm_auto_switch=true"))
+        XCTAssertEqual([UInt8](ControlMessage.switchHost(independent: true).encode()), [105, 1]); XCTAssertEqual([UInt8](ControlMessage.releasePreviousDisplay.encode()), [106])
+    }
     func testStayOnSettingIsNotTouchedByDefault() {
         XCTAssertFalse(cmd().arguments.contains("stay_awake=true"), "keep_active is enough, no global setting changed")
         XCTAssertTrue(cmd { $0.power.keepActive = false }.arguments.contains("stay_awake=true"))
@@ -361,6 +369,40 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(SessionRules.lockAction(phone: status(.awake, locked: false), panelOff: false, lockedFor: nil), .none, "an unlocked phone is being used")
         XCTAssertEqual(SessionRules.lockAction(phone: status(.asleep, locked: true), panelOff: false, lockedFor: 3, sinceWake: 5), .none, "turned off again on purpose: no fight")
         XCTAssertEqual(SessionRules.lockAction(phone: status(.asleep, locked: true), panelOff: true, lockedFor: 90, sinceWake: 90), .wake)
+    }
+    func testIndependentDisplay() {
+        let p = status(.dozing, locked: true)
+        XCTAssertNil(SessionRules.blocker(device: ready, phone: p, independent: true, overLock: true), "starts while the phone sleeps, locked")
+        XCTAssertEqual(SessionRules.blocker(device: ready, phone: p, independent: true, overLock: false), .locked)
+        XCTAssertNil(SessionRules.blocker(device: ready, phone: status(.dozing, locked: false), independent: true), "a sleeping phone does not matter")
+        XCTAssertEqual(SessionRules.afterPoll(.running, phone: p, keepRunningWhenLocked: true, independent: true), .running)
+        XCTAssertEqual(SessionRules.afterPoll(.running, phone: status(.asleep, locked: false), independent: true), .running)
+        XCTAssertEqual(SessionRules.afterPoll(.running, phone: status(.awake, locked: true), independent: true), .paused(.phoneLocked))
+    }
+    func testAutomaticSwitching() {
+        XCTAssertEqual(SessionRules.wantsIndependent(status(.awake, locked: false)), false, "full DeX while the phone is in use")
+        XCTAssertEqual(SessionRules.wantsIndependent(status(.awake, locked: true)), true)
+        XCTAssertEqual(SessionRules.wantsIndependent(status(.dozing, locked: true)), true)
+        XCTAssertEqual(SessionRules.wantsIndependent(status(.asleep, locked: false)), true)
+        XCTAssertNil(SessionRules.wantsIndependent(PhoneStatus()), "unknown state: no switch")
+    }
+    func testAssociationsOfOtherAppsAreIgnored() throws {
+        let list = """
+        Max ID: 6
+        Association{mId=2, mUserId=0, mPackageName='com.samsung.android.smartmirroring', mDeviceMacAddress=null, mDeviceProfile='android.app.role.COMPANION_DEVICE_APP_STREAMING'}
+        Association{mId=5, mUserId=0, mPackageName='com.android.shell', mDeviceMacAddress=aa:bb:cc:dd:ee:ff, mDeviceProfile='x'}
+        Association{mId=6, mUserId=0, mPackageName='com.android.shell', mDeviceMacAddress=02:44:58:4d:00:01, mDisplayName='null'}
+        """
+        XCTAssertEqual(CompanionAssociation.parse(list), [6])
+        let a = FakeADB(), j = StateJournal(url: temp("j.json"))
+        a.responses = [("companiondevice list", ShellResult(exitCode: 0, stdout: list, stderr: ""))]
+        XCTAssertEqual(try CompanionAssociation.ensure(a, journal: j, device: "D", serial: "s"), 6)
+        XCTAssertFalse(a.log.contains { $0.contains("associate 0") }, "an existing association is reused")
+        XCTAssertEqual(j.pending("D").first?.kind, .association, "and still recorded for undo")
+        let b = FakeADB(); b.responses = [("companiondevice list", ShellResult(exitCode: 0, stdout: "Max ID: 1", stderr: ""))]
+        XCTAssertThrowsError(try CompanionAssociation.ensure(b, journal: j, device: "D", serial: "s"))
+        XCTAssertEqual(j.pending("D").first?.kind, .association, "journaled before the change")
+        XCTAssertTrue(b.log.contains("cmd companiondevice associate 0 com.android.shell 02:44:58:4d:00:01 android.app.role.COMPANION_DEVICE_APP_STREAMING"))
     }
     func testPowerSettingsMigration() throws {
         let p = try JSONDecoder().decode(PowerConfig.self, from: Data(#"{"turnScreenOff":false}"#.utf8))
