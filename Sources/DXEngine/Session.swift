@@ -126,6 +126,8 @@ public final class Session {
         guard s != current else { return }
         current = s
         dxlog("session: \(s)")
+        // A window resized while DeX was starting (full screen, Fill…) would leave black bars: the display follows it now
+        if s == .running { applyWantedSize() }
         DispatchQueue.main.async { self.onState?(s) }
     }
 
@@ -687,13 +689,17 @@ public final class Session {
         work.async { [self] in
             guard size != wantedSize || scale != backing else { return }
             wantedSize = size; backing = scale
-            guard current == .running, config.display.resolutionMode == .matchWindow, config.display.mode != .overlay else { return }
-            let s = DisplayMath.displaySize(backing: size, retina: config.display.retinaScaling, scale: scale, maxSide: config.video.maxStreamSide)
-            if s != displaySize {
-                displaySize = s; queue.push(.resizeDisplay(s))
-                let g = generation
-                work.asyncAfter(deadline: .now() + 1.2) { [self] in if g == generation, s == displaySize { fitWindows() } }
-            }
+            applyWantedSize()
+        }
+    }
+    /// On the session queue: the display takes the size of the window (match-window resolution).
+    private func applyWantedSize() {
+        guard current == .running, config.display.resolutionMode == .matchWindow, config.display.mode != .overlay else { return }
+        let s = DisplayMath.displaySize(backing: wantedSize, retina: config.display.retinaScaling, scale: backing, maxSide: config.video.maxStreamSide)
+        if s != displaySize {
+            displaySize = s; queue.push(.resizeDisplay(s))
+            let g = generation
+            work.asyncAfter(deadline: .now() + 1.2) { [self] in if g == generation, s == displaySize { fitWindows() } }
         }
     }
 

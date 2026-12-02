@@ -250,9 +250,10 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var power: some View {
-        Toggle(tr("Phone screen off while not in use (DeX never stops)", "Экран телефона выключен, пока им не пользуются (DeX не останавливается)"), isOn: bind(\.power.turnScreenOff))
-        note(tr("Use the phone freely: the power button or a touch shows its screen, the power button or its usual timeout switches it off again. DeX keeps running in every case; while the phone is locked One UI hides the DeX taskbar.",
-                "Пользуйтесь телефоном как обычно: кнопка питания или касание включают его экран, кнопка или обычный тайм-аут снова выключают. DeX работает всё время; пока телефон заблокирован, One UI прячет панель задач DeX."))
+        Toggle(tr("The power button does not stop DeX", "Кнопка питания не останавливает DeX"), isOn: bind(\.power.powerButtonKeepsDeX))
+        note(tr("You switch the phone screen off and on with its power button; DeX keeps running. The application never switches it off by itself, so the phone screen stays on until you press the button.",
+                "Экран телефона вы выключаете и включаете кнопкой питания, DeX при этом работает дальше. Само приложение экран не гасит: он горит, пока вы не нажмёте кнопку."))
+        Toggle(tr("Switch the phone screen off automatically (at connect and when idle)", "Выключать экран телефона автоматически (при подключении и по бездействию)"), isOn: bind(\.power.turnScreenOff))
         Toggle(tr("Keep DeX running when the phone is locked", "DeX работает при заблокированном телефоне"), isOn: bind(\.power.keepRunningWhenLocked))
         Toggle(tr("When the phone is locked: wake it on its lock screen and switch the panel off after 10 s", "Если телефон заблокирован: будить его на экране блокировки и гасить панель через 10 с"), isOn: bind(\.power.manageLockedScreen))
             .disabled(!model.settings.session.power.keepRunningWhenLocked)

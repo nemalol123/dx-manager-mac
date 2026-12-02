@@ -33,14 +33,17 @@ public final class PhoneScreenGuard {
 
     private final CleanUp cleanUp;
     private final boolean startHidden;
+    /** Switch the panel off after the phone's idle timeout; off: only the power button switches it off. */
+    private final boolean idleOff;
     private volatile long lastPhoneInput = SystemClock.uptimeMillis();
     private volatile boolean panelHidden;
     private Thread thread;
     private Process getevent;
 
-    public PhoneScreenGuard(CleanUp cleanUp, boolean startHidden) {
+    public PhoneScreenGuard(CleanUp cleanUp, boolean startHidden, boolean idleOff) {
         this.cleanUp = cleanUp;
         this.startHidden = startHidden;
+        this.idleOff = idleOff;
     }
 
     private void setPanel(boolean on) {
@@ -158,7 +161,7 @@ public final class PhoneScreenGuard {
                             // The owner touched the phone: show what is touched
                             setPanel(true);
                         }
-                    } else {
+                    } else if (idleOff) {
                         boolean locked = !AutoSwitcher.phoneInUse();
                         long timeout = locked ? LOCKED_TIMEOUT_MS : screenTimeout();
                         if (now - input > timeout) {

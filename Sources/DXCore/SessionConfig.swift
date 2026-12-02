@@ -133,8 +133,11 @@ public struct DisplayConfig: Codable, Equatable {
 }
 
 public struct PowerConfig: Codable, Equatable {
-    /// The panel is switched off (truly black); the phone stays awake and unlocked, so DeX keeps every feature.
-    public var turnScreenOff = true
+    /// Automatic: the panel is switched off at connect and after the phone's own idle timeout (truly black); DeX keeps every feature.
+    /// Off by default: the owner switches the phone screen off himself.
+    public var turnScreenOff = false
+    /// The power button only switches the phone panel off and on: the phone stays awake, DeX never stops.
+    public var powerButtonKeepsDeX = true
     /// The DeX display lives on a virtual device with its own power state: the phone sleeps, locks and uses its screen normally.
     /// One UI 9 shows no desktop windows and no taskbar on such a display (apps are full screen).
     public var independentFromPhone = false
@@ -154,7 +157,7 @@ public struct PowerConfig: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self), d = PowerConfig()
         func v(_ k: CodingKeys, _ f: Bool) -> Bool { ((try? c.decodeIfPresent(Bool.self, forKey: k)) ?? nil) ?? f }
-        turnScreenOff = v(.turnScreenOff, d.turnScreenOff); independentFromPhone = v(.independentFromPhone, d.independentFromPhone)
+        turnScreenOff = v(.turnScreenOff, d.turnScreenOff); powerButtonKeepsDeX = v(.powerButtonKeepsDeX, d.powerButtonKeepsDeX); independentFromPhone = v(.independentFromPhone, d.independentFromPhone)
         keepRunningWhenLocked = v(.keepRunningWhenLocked, d.keepRunningWhenLocked); autoSwitch = v(.autoSwitch, d.autoSwitch); manageLockedScreen = v(.manageLockedScreen, d.manageLockedScreen); keepActive = v(.keepActive, d.keepActive)
         preventSleep = v(.preventSleep, d.preventSleep); restoreScreen = v(.restoreScreen, d.restoreScreen)
         restorePowerSettings = v(.restorePowerSettings, d.restorePowerSettings)
@@ -359,8 +362,13 @@ public struct ServerCommand {
         }
         // With automatic switching the phone must be able to fall asleep: keep_active would keep it awake for ever
         // The screen guard needs an awake phone: keep_active is implied
-        if (p.keepActive || p.turnScreenOff) && !(p.autoSwitch && vdmAssociation != nil) { r.append("keep_active=true") }
-        if p.turnScreenOff && vdmAssociation == nil && overlayDisplayID == nil { r.append("dxm_screen_guard=true") }
+        let screenGuard = (p.turnScreenOff || p.powerButtonKeepsDeX) && vdmAssociation == nil && overlayDisplayID == nil
+        if (p.keepActive || screenGuard) && !(p.autoSwitch && vdmAssociation != nil) { r.append("keep_active=true") }
+        if screenGuard {
+            r.append("dxm_screen_guard=true")
+            // Manual: the panel goes off only with the power button, never at connect nor when the phone is idle
+            if !p.turnScreenOff { r.append("dxm_screen_guard_hidden=false"); r.append("dxm_screen_guard_idle=false") }
+        }
         // stay_on_while_plugged_in only has an effect while charging
         // `keep_active` already keeps the phone awake; `stay_on_while_plugged_in` (a global setting) is only changed if explicitly asked
         if p.preventSleep && !p.keepActive && !wifi { r.append("stay_awake=true") }

@@ -137,7 +137,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         this.clipboardAutosync = options.getClipboardAutosync();
         this.powerOn = options.getPowerOn();
         this.keepActive = options.getKeepActive();
-        this.screenGuard = options.getDxmScreenGuard() ? new PhoneScreenGuard(cleanUp, options.getDxmScreenGuardStartHidden()) : null;
+        this.screenGuard = options.getDxmScreenGuard() ? new PhoneScreenGuard(cleanUp, options.getDxmScreenGuardStartHidden(), options.getDxmScreenGuardIdle()) : null;
         initPointers();
         sender = new DeviceMessageSender(controlChannel);
 

@@ -84,6 +84,7 @@ public class Options {
     private boolean dxmScreenGuard;
     private boolean dxmAudioFollowDex;
     private boolean dxmScreenGuardStartHidden = true;
+    private boolean dxmScreenGuardIdle = true;
 
     private boolean keepActive;
     private boolean ignoreVideoEncoderConstraints;
@@ -315,6 +316,10 @@ public class Options {
         return dxmScreenGuard;
     }
 
+    public boolean getDxmScreenGuardIdle() {
+        return dxmScreenGuardIdle;
+    }
+
     public boolean getDxmScreenGuardStartHidden() {
         return dxmScreenGuardStartHidden;
     }
@@ -419,6 +424,9 @@ public class Options {
                     break;
                 case "dxm_screen_guard":
                     options.dxmScreenGuard = Boolean.parseBoolean(value);
+                    break;
+                case "dxm_screen_guard_idle":
+                    options.dxmScreenGuardIdle = Boolean.parseBoolean(value);
                     break;
                 case "dxm_screen_guard_hidden":
                     options.dxmScreenGuardStartHidden = Boolean.parseBoolean(value);

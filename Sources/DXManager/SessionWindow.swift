@@ -333,9 +333,14 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         w.center()
         if let f = model.settings.windowFrame {
             let r = NSRectFromString(f)
-            if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(r) }), r.width > 300 { w.setFrame(r, display: false) }
+            if let s = NSScreen.screens.first(where: { $0.visibleFrame.intersects(r) }), r.width > 300 {
+                let v = s.visibleFrame
+                let filled = abs(r.width - v.width) < 4 && abs(r.height - v.height) < 4
+                w.setFrame(filled ? v.insetBy(dx: v.width * 0.07, dy: v.height * 0.07) : r, display: false)
+            }
         }
         w.delegate = self
+        normalFrame = w.frame
         w.isReleasedWhenClosed = false
         w.backgroundColor = .black
         w.collectionBehavior = [.fullScreenPrimary]
@@ -404,7 +409,37 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         let bar = max(24, CGFloat(LockedTaskbar.height(dpi: s.displayDPI)) * k)
         taskbar.frame = NSRect(x: (b.width - w) / 2, y: (b.height - h) / 2, width: w, height: bar)
     }
-    func windowDidResize(_ n: Notification) { if !taskbar.isHidden { layoutTaskbar() } }
+    func windowDidResize(_ n: Notification) {
+        if !taskbar.isHidden { layoutTaskbar() }
+        guard let w = window, !transitioning, !w.styleMask.contains(.fullScreen), !w.inLiveResize else { return }
+        if isFilled(w) {
+            // The green button gives "Fill" on this macOS: the window was stretched over the screen, DeX goes full screen instead
+            frameWork?.cancel()
+            if let f = normalFrame { w.setFrame(f, display: false) }
+            DispatchQueue.main.async { [weak self] in self?.enterFullScreen() }
+        } else {
+            rememberFrame()
+        }
+    }
+    func windowDidMove(_ n: Notification) { rememberFrame() }
+    /// The last frame that stayed put for half a second: animations (Fill) pass through intermediate frames
+    private func rememberFrame() {
+        frameWork?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, let w = self.window, !self.transitioning, !w.styleMask.contains(.fullScreen), !self.isFilled(w) else { return }
+            self.normalFrame = w.frame
+        }
+        frameWork = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
+    }
+    private var frameWork: DispatchWorkItem?
+    private var normalFrame: NSRect?
+    private var transitioning = false
+    private func isFilled(_ w: NSWindow) -> Bool {
+        guard let v = w.screen?.visibleFrame else { return false }
+        let f = w.frame
+        return abs(f.minX - v.minX) < 4 && abs(f.maxX - v.maxX) < 4 && abs(f.minY - v.minY) < 4 && abs(f.maxY - v.maxY) < 4
+    }
     func enterFullScreen() { if window?.styleMask.contains(.fullScreen) == false { window?.toggleFullScreen(nil) } }
 
     func setAlwaysOnTop(_ on: Bool) { if window?.styleMask.contains(.fullScreen) == true { return }; window?.level = on ? .floating : .normal }
@@ -447,18 +482,23 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidResignKey(_ n: Notification) { video.releaseAll() }
     // A floating window cannot enter full screen: "always on top" pauses while full screen
-    func windowWillEnterFullScreen(_ n: Notification) { window?.level = .normal }
+    func windowWillEnterFullScreen(_ n: Notification) { transitioning = true; window?.level = .normal }
+    func windowWillExitFullScreen(_ n: Notification) { transitioning = true }
     /// Zoom (double-click on the title bar, ⌥-click on the green button) means "bigger": DeX goes full screen instead
     func windowShouldZoom(_ w: NSWindow, toFrame f: NSRect) -> Bool { enterFullScreen(); return false }
-    func windowDidEnterFullScreen(_ n: Notification) { if !model.settings.fullscreenOnConnect { model.settings.fullscreenOnConnect = true }; layoutTaskbarIfShown() }
+    func windowDidEnterFullScreen(_ n: Notification) { transitioning = false; layoutTaskbarIfShown() }
     func windowDidExitFullScreen(_ n: Notification) {
+        transitioning = false
+        // Back from full screen to a normal window, never to one stretched over the screen (that would go full screen again)
+        if let w = window, isFilled(w), let v = w.screen?.visibleFrame {
+            w.setFrame(normalFrame ?? v.insetBy(dx: v.width * 0.07, dy: v.height * 0.07), display: true, animate: true)
+        }
         setAlwaysOnTop(model.settings.alwaysOnTop)
-        if !closing, !model.quitting, model.session != nil, model.settings.fullscreenOnConnect { model.settings.fullscreenOnConnect = false }
         layoutTaskbarIfShown()
     }
     private func layoutTaskbarIfShown() { if !taskbar.isHidden { layoutTaskbar() } }
     func windowWillClose(_ n: Notification) {
-        if let w = window, !w.styleMask.contains(.fullScreen) { model.settings.windowFrame = NSStringFromRect(w.frame) }
+        if let w = window, !w.styleMask.contains(.fullScreen) { model.settings.windowFrame = NSStringFromRect(isFilled(w) ? (normalFrame ?? w.frame) : w.frame) }
         if !closing { closing = true; model.disconnect() }
     }
     func detachAndClose() {
