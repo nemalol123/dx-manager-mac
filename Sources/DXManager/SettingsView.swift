@@ -251,9 +251,13 @@ struct SettingsView: View {
     @ViewBuilder private var power: some View {
         Toggle(tr("Turn phone screen off automatically", "Автоматически выключать экран телефона"), isOn: bind(\.power.turnScreenOff))
         Toggle(tr("Keep DeX running when the phone is locked", "DeX работает при заблокированном телефоне"), isOn: bind(\.power.keepRunningWhenLocked))
-        Toggle(tr("Switch automatically: windows while the phone is in use, independent display while it sleeps", "Автопереключение: окна, пока телефоном пользуются; независимый экран, пока он спит"), isOn: bind(\.power.autoSwitch))
+        Toggle(tr("When the phone is locked: wake it on its lock screen and switch the panel off after 10 s", "Если телефон заблокирован: будить его на экране блокировки и гасить панель через 10 с"), isOn: bind(\.power.manageLockedScreen))
             .disabled(!model.settings.session.power.keepRunningWhenLocked)
-        Toggle(tr("Always use the independent display (no desktop windows)", "Всегда независимый экран (без окон DeX)"), isOn: bind(\.power.independentFromPhone))
+        DisclosureGroup(tr("Experimental: independent display", "Экспериментально: независимый экран")) {
+            Toggle(tr("Switch automatically while the phone sleeps", "Автопереключение, пока телефон спит"), isOn: bind(\.power.autoSwitch))
+                .disabled(!model.settings.session.power.keepRunningWhenLocked)
+            Toggle(tr("Always use the independent display", "Всегда независимый экран"), isOn: bind(\.power.independentFromPhone))
+        }
         note(tr("On One UI 9 a display that keeps running while the phone sleeps is only possible on a virtual device, where the system shows apps full screen, without desktop windows or taskbar. It needs a companion association owned by adb, created once and removable with “Undo everything on the phone”. The phone screen is never touched.",
                 "На One UI 9 дисплей, который работает, пока телефон спит, возможен только на виртуальном устройстве, а там система показывает приложения на весь экран, без окон DeX и панели задач. Для этого нужна связь (companion association) от имени adb: создаётся один раз и удаляется кнопкой «Отменить всё на телефоне». Экран телефона приложение не трогает."))
         note(tr("⚠︎ While DeX runs, whoever uses this Mac sees and controls the phone apps, even when the phone itself is locked. The phone keeps its PIN. If you press the power button, the phone wakes up on its lock screen and its screen goes dark after 10 s.",

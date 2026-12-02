@@ -133,7 +133,8 @@ public struct DisplayConfig: Codable, Equatable {
 }
 
 public struct PowerConfig: Codable, Equatable {
-    public var turnScreenOff = false
+    /// The panel is switched off (truly black); the phone stays awake and unlocked, so DeX keeps every feature.
+    public var turnScreenOff = true
     /// The DeX display lives on a virtual device with its own power state: the phone sleeps, locks and uses its screen normally.
     /// One UI 9 shows no desktop windows and no taskbar on such a display (apps are full screen).
     public var independentFromPhone = false
