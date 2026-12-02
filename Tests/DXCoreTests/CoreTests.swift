@@ -63,7 +63,7 @@ final class CommandTests: XCTestCase {
     func testDesktop() {
         let a = cmd().arguments
         XCTAssertEqual(a.first, "5.0.1")
-        for x in ["scid=00001234", "new_display=1920x1080/160", "dxm_desktop_mode=true", "flex_display=true", "dxm_ext=true", "keep_active=true", "stay_awake=true", "power_on=false", "vd_destroy_content=false"] { XCTAssertTrue(a.contains(x), x) }
+        for x in ["scid=00001234", "new_display=1920x1080/160", "dxm_desktop_mode=true", "flex_display=true", "dxm_ext=true", "keep_active=true", "power_on=false", "vd_destroy_content=false"] { XCTAssertTrue(a.contains(x), x) }
         XCTAssertFalse(a.contains { $0.contains("always_unlocked") }, "the keyguard must never be hidden")
     }
     func testOverlay() {
@@ -71,7 +71,12 @@ final class CommandTests: XCTestCase {
         XCTAssertTrue(a.contains("display_id=7")); XCTAssertFalse(a.contains { $0.hasPrefix("new_display") })
         XCTAssertEqual(OverlayDisplayController.value(size: PixelSize(1600, 900), dpi: 150), "1600x900/150,hdmi")
     }
-    func testWiFiHasNoStayAwake() { XCTAssertFalse(cmd(wifi: true).arguments.contains("stay_awake=true")) }
+    func testStayOnSettingIsNotTouchedByDefault() {
+        XCTAssertFalse(cmd().arguments.contains("stay_awake=true"), "keep_active is enough, no global setting changed")
+        XCTAssertTrue(cmd { $0.power.keepActive = false }.arguments.contains("stay_awake=true"))
+        XCTAssertFalse(cmd({ $0.power.keepActive = false }, wifi: true).arguments.contains("stay_awake=true"))
+        XCTAssertFalse(cmd().arguments.contains("dxm_own_power_group=true"))
+    }
     func testPowerOptions() {
         let a = cmd { $0.power.keepActive = false; $0.power.preventSleep = false; $0.power.restoreScreen = false; $0.power.restorePowerSettings = false }.arguments
         XCTAssertFalse(a.contains("keep_active=true")); XCTAssertFalse(a.contains("stay_awake=true")); XCTAssertTrue(a.contains("cleanup=false"))

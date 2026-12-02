@@ -251,11 +251,11 @@ struct SettingsView: View {
     @ViewBuilder private var power: some View {
         Toggle(tr("Turn phone screen off automatically", "Автоматически выключать экран телефона"), isOn: bind(\.power.turnScreenOff))
         Toggle(tr("Keep DeX active", "Держать DeX активным"), isOn: bind(\.power.keepActive))
-        Toggle(tr("Prevent sleep during session", "Не давать телефону уснуть во время сеанса"), isOn: bind(\.power.preventSleep))
+        Toggle(tr("Prevent sleep during session", "Не давать телефону уснуть во время сеанса"), isOn: bind(\.power.preventSleep)).disabled(model.settings.session.power.keepActive)
         Toggle(tr("Restore screen on disconnect", "Включать экран при отключении"), isOn: bind(\.power.restoreScreen))
         Toggle(tr("Restore previous power settings", "Восстанавливать настройки питания"), isOn: bind(\.power.restorePowerSettings))
-        note(tr("Only the panel is switched off; the phone stays awake and unlocked. If you lock the phone (power button), Android stops DeX until you unlock it: PIN, biometrics and the lock screen are never bypassed. A helper process on the phone restores the screen and the settings even if the Mac crashes or the cable is pulled.",
-                "Выключается только панель; телефон бодрствует и остаётся разблокированным. Если заблокировать телефон кнопкой, Android остановит DeX до разблокировки: PIN, биометрия и экран блокировки никогда не обходятся. Вспомогательный процесс на телефоне вернёт экран и настройки, даже если Mac зависнет или кабель выдернут."))
+        note(tr("“Screen off” switches the panel off only: Android still counts the phone as awake and unlocked, and a touch on the dark screen reaches the phone. Press the power button to really turn it off and lock it: DeX pauses and resumes after you unlock, and the phone screen is then left on for you. On One UI 9 DeX cannot keep running while the phone is asleep or locked with a PIN (the firmware puts the DeX display in the power group of the phone, and Android only allows a separate one without a PIN). A helper process on the phone restores the screen even if the Mac crashes or the cable is pulled.",
+                "«Выключить экран» гасит только панель: Android считает телефон бодрствующим и разблокированным, касание тёмного экрана доходит до телефона. Чтобы выключить и заблокировать телефон по-настоящему, нажмите кнопку питания: DeX встанет на паузу и продолжится после разблокировки, а экран телефона останется включённым для вас. На One UI 9 DeX не может работать, пока телефон спит или заблокирован PIN-кодом: прошивка помещает дисплей DeX в группу питания телефона, а отдельную группу Android разрешает только без PIN. Вспомогательный процесс на телефоне вернёт экран, даже если Mac зависнет или кабель выдернут."))
     }
 
     @ViewBuilder private var apps: some View {

@@ -202,7 +202,7 @@ session.onState = { st in
         }
     }
     if case .failed = st { exit(3) }
-    if case .paused = st { print("phone locked or asleep: stopping"); session.stop { exit(4) } }
+    if case .paused = st, args["waitlock"] != "1" { print("phone locked or asleep: stopping"); session.stop { exit(4) } }
 }
 session.start()
 DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 40) { print("timeout"); exit(5) }

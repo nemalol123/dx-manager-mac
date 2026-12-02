@@ -100,6 +100,10 @@ public final class Server {
 
         Workarounds.apply();
 
+        if (options.getDxmExtensions()) {
+            com.genymobile.scrcpy.util.InputPorts.removeStale();
+        }
+
         List<AsyncProcessor> asyncProcessors = new ArrayList<>();
 
         DesktopConnection connection = DesktopConnection.open(scid, tunnelForward, video, audio, control, sendDummyByte);

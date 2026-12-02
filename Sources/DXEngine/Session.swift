@@ -471,7 +471,11 @@ public final class Session {
                 let after = SessionRules.afterPoll(before, phone: p)
                 if after != before {
                     self.set(after)
-                    if after == .running { self.queue.push(.resetVideo); if self.phoneScreenOff { self.queue.push(.displayPower(false)) } }
+                    if case .paused = after {
+                        // Locking the phone turned its screen off; once unlocked, the screen belongs to the person using the phone again
+                        self.phoneScreenOff = false
+                    }
+                    if after == .running { self.queue.push(.resetVideo) }
                 }
                 DispatchQueue.main.async { self.onInfo?() }
             }

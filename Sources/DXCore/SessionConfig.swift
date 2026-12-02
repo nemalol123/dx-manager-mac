@@ -133,9 +133,10 @@ public struct DisplayConfig: Codable, Equatable {
 }
 
 public struct PowerConfig: Codable, Equatable {
-    public var turnScreenOff = false
-    /// DeX has its own power state: the phone sleeps, turns off and is used normally.
-    public var independentFromPhone = true
+    public var turnScreenOff = true
+    /// On One UI 9 the DeX display always shares the power state of the phone (Samsung ignores VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP), so
+    /// this only has an effect on firmwares that honour it.
+    public var independentFromPhone = false
     public var keepActive = true
     public var preventSleep = true
     public var restoreScreen = true
@@ -334,7 +335,8 @@ public struct ServerCommand {
         }
         if p.keepActive { r.append("keep_active=true") }
         // stay_on_while_plugged_in only has an effect while charging
-        if p.preventSleep && !p.independentFromPhone && !wifi { r.append("stay_awake=true") }
+        // `keep_active` already keeps the phone awake; `stay_on_while_plugged_in` (a global setting) is only changed if explicitly asked
+        if p.preventSleep && !p.keepActive && !wifi { r.append("stay_awake=true") }
         // Never wake a locked phone by ourselves
         r.append("power_on=false")
         if !config.input.clipboardSync { r.append("clipboard_autosync=false") }

@@ -222,6 +222,9 @@ public final class CleanUp {
 
         Ln.i("Cleaning up");
 
+        // DX Manager: remove what a killed server could not
+        com.genymobile.scrcpy.util.InputPorts.removeStale();
+
         if (disableShowTouches) {
             Ln.i("Disabling \"show touches\"");
             try {
