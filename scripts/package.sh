@@ -33,7 +33,38 @@ cat > "$APP/Contents/Info.plist" <<P
 </dict></plist>
 P
 codesign --force --sign - "$APP/Contents/Resources/adb"; codesign --force --sign - "$APP"; codesign --verify --deep --strict "$APP"
-mkdir "$T/dmg"; cp -R "$APP" "$T/dmg/"; ln -s /Applications "$T/dmg/Applications"; cp docs/INSTALL.md "$T/dmg/INSTALL.md"
-DMG="dist/DX-Manager-$VERSION-macos-$ARCH.dmg"; hdiutil create -quiet -volname "DX Manager" -srcfolder "$T/dmg" -ov -format UDZO "$DMG"; rm -rf "$T"
+# Installer window: the app, a link to Applications and a background with an arrow
+mkdir -p "$T/dmg/.background"; cp -R "$APP" "$T/dmg/"; ln -s /Applications "$T/dmg/Applications"
+swift packaging/dmg-background.swift "$T/dmg/.background/background.png"
+DMG="dist/DX-Manager-$VERSION-macos-$ARCH.dmg"; RW="$T/rw.dmg"
+hdiutil create -quiet -volname "DX Manager" -srcfolder "$T/dmg" -ov -format UDRW -size 80m "$RW"
+MNT="$(hdiutil attach -readwrite -noverify -noautoopen -nobrowse "$RW" | awk -F'\t' '/\/Volumes\//{print $NF}')"
+if [[ "${DMG_LAYOUT:-1}" == 1 ]] && osascript >/dev/null <<OSA
+tell application "Finder"
+  set d to disk (do shell script "basename " & quoted form of "$MNT")
+  open d
+  set w to container window of d
+  set current view of w to icon view
+  set toolbar visible of w to false
+  set statusbar visible of w to false
+  set bounds of w to {200, 120, 840, 548}
+  set o to icon view options of w
+  set arrangement of o to not arranged
+  set icon size of o to 112
+  set text size of o to 13
+  set background picture of o to file ".background:background.png" of d
+  set position of item "DX Manager.app" of d to {170, 190}
+  set position of item "Applications" of d to {470, 190}
+  set extension hidden of item "DX Manager.app" of d to true
+  update d without registering applications
+  delay 1
+  close w
+end tell
+OSA
+then echo "DMG layout applied"; else echo "DMG layout skipped (Finder scripting unavailable)"; fi
+SetFile -a C "$MNT" 2>/dev/null || true
+cp "$APP/Contents/Resources/AppIcon.icns" "$MNT/.VolumeIcon.icns" && SetFile -c icnC "$MNT/.VolumeIcon.icns" 2>/dev/null || true
+sync; hdiutil detach -quiet "$MNT" || hdiutil detach -force -quiet "$MNT"
+hdiutil convert -quiet "$RW" -format UDZO -imagekey zlib-level=9 -ov -o "$DMG"; rm -rf "$T"
 (cd dist && shasum -a 256 "$(basename "$DMG")" "DX Manager.app/Contents/MacOS/DXManager" "DX Manager.app/Contents/Resources/scrcpy-server" "DX Manager.app/Contents/Resources/adb" | tee SHA256SUMS.txt)
 du -sh "$APP" "$DMG"
