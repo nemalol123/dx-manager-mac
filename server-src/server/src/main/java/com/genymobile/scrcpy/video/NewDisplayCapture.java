@@ -285,6 +285,7 @@ public class NewDisplayCapture extends SurfaceCapture {
                 autoSwitcher.start();
             }
             int virtualDisplayId = vd.getDisplay().getDisplayId();
+            DexDisplay.set(virtualDisplayId);
             Ln.i("New display: " + displaySize.getWidth() + "x" + displaySize.getHeight() + "/" + dpi + " (id=" + virtualDisplayId + ")");
 
             if (displayImePolicy != -1) {

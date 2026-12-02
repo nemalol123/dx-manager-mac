@@ -106,6 +106,11 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(ServerCommand.operatingRate(size: PixelSize(3840, 2160), fps: 60), 120)
         XCTAssertEqual(ServerCommand.operatingRate(size: PixelSize(7680, 4320), fps: 60), 60)
     }
+    func testAudioFollowsTheApp() {
+        let a = cmd().arguments
+        XCTAssertTrue(a.contains("audio_source=playback")); XCTAssertTrue(a.contains("dxm_audio_follow_dex=true")); XCTAssertFalse(a.contains("audio_dup=true"))
+        XCTAssertTrue(cmd { $0.audio.source = .output }.arguments.contains("audio_source=output"))
+    }
     func testAudio() {
         XCTAssertTrue(cmd { $0.audio.source = .off }.arguments.contains("audio=false"))
         XCTAssertTrue(cmd { $0.audio.source = .playback; $0.audio.alsoOnPhone = true }.arguments.contains("audio_dup=true"))

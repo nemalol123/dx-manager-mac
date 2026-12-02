@@ -20,12 +20,85 @@ import java.nio.ByteBuffer;
 public final class AudioPlaybackCapture implements AudioCapture {
 
     private final boolean keepPlayingOnDevice;
+    // DX Manager: only the apps shown on the DeX display are captured, the others keep playing on the phone
+    private final boolean followDex;
+    private Object audioPolicy;
+    private Object audioMix;
+    private Thread routing;
+    private static final int NOBODY_UID = 9999;
 
     private AudioRecord recorder;
     private AudioRecordReader reader;
 
     public AudioPlaybackCapture(boolean keepPlayingOnDevice) {
+        this(keepPlayingOnDevice, false);
+    }
+
+    public AudioPlaybackCapture(boolean keepPlayingOnDevice, boolean followDex) {
         this.keepPlayingOnDevice = keepPlayingOnDevice;
+        this.followDex = followDex;
+    }
+
+    private static Object buildRule(java.util.Set<Integer> uids) throws ReflectiveOperationException {
+        Class<?> ruleClass = Class.forName("android.media.audiopolicy.AudioMixingRule");
+        Class<?> builderClass = Class.forName("android.media.audiopolicy.AudioMixingRule$Builder");
+        Object builder = builderClass.getConstructor().newInstance();
+        builderClass.getMethod("setTargetMixRole", int.class).invoke(builder, ruleClass.getField("MIX_ROLE_PLAYERS").getInt(null));
+        Method addMixRule = builderClass.getMethod("addMixRule", int.class, Object.class);
+        int usage = ruleClass.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null);
+        for (int u : USAGES) {
+            addMixRule.invoke(builder, usage, new AudioAttributes.Builder().setUsage(u).build());
+        }
+        if (uids != null) {
+            int matchUid = ruleClass.getField("RULE_MATCH_UID").getInt(null);
+            if (uids.isEmpty()) {
+                addMixRule.invoke(builder, matchUid, NOBODY_UID);
+            }
+            for (int uid : uids) {
+                addMixRule.invoke(builder, matchUid, uid);
+            }
+        }
+        builderClass.getMethod("voiceCommunicationCaptureAllowed", boolean.class).invoke(builder, true);
+        return builderClass.getMethod("build").invoke(builder);
+    }
+
+    private static final int[] USAGES = {
+            AudioAttributes.USAGE_ALARM, AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE,
+            AudioAttributes.USAGE_ASSISTANCE_SONIFICATION, AudioAttributes.USAGE_ASSISTANT, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_MEDIA,
+            AudioAttributes.USAGE_NOTIFICATION, AudioAttributes.USAGE_NOTIFICATION_EVENT, AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
+            AudioAttributes.USAGE_UNKNOWN, AudioAttributes.USAGE_VOICE_COMMUNICATION, AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING,
+    };
+
+    private void followDexDisplay() {
+        routing = new Thread(() -> {
+            java.util.Set<Integer> current = new java.util.HashSet<>();
+            try {
+                while (!Thread.currentThread().isInterrupted()) {
+                    Thread.sleep(1000);
+                    java.util.Set<Integer> uids = com.genymobile.scrcpy.video.DexDisplay.appUids();
+                    if (uids == null || uids.equals(current)) {
+                        continue;
+                    }
+                    Object rule = buildRule(uids);
+                    java.util.List<android.util.Pair<Object, Object>> update = new java.util.ArrayList<>();
+                    update.add(new android.util.Pair<>(audioMix, rule));
+                    Method m = audioPolicy.getClass().getMethod("updateMixingRules", java.util.List.class);
+                    int r = (int) m.invoke(audioPolicy, update);
+                    if (r == 0) {
+                        current = uids;
+                        Ln.i("Sound of " + uids.size() + " DeX app(s) sent to the computer, the others play on the phone");
+                    } else {
+                        Ln.w("updateMixingRules() returned " + r);
+                    }
+                }
+            } catch (InterruptedException e) {
+                // stopped
+            } catch (Throwable t) {
+                Ln.e("Audio routing stopped", t);
+            }
+        }, "dxm-audio-routing");
+        routing.setDaemon(true);
+        routing.start();
     }
 
     @TargetApi(AndroidVersions.API_26_ANDROID_8_0)
@@ -34,47 +107,8 @@ public final class AudioPlaybackCapture implements AudioCapture {
         // See <https://github.com/Genymobile/scrcpy/issues/4380>
         try {
             Class<?> audioMixingRuleClass = Class.forName("android.media.audiopolicy.AudioMixingRule");
-            Class<?> audioMixingRuleBuilderClass = Class.forName("android.media.audiopolicy.AudioMixingRule$Builder");
-
-            // AudioMixingRule.Builder audioMixingRuleBuilder = new AudioMixingRule.Builder();
-            Object audioMixingRuleBuilder = audioMixingRuleBuilderClass.getConstructor().newInstance();
-
-            // audioMixingRuleBuilder.setTargetMixRole(AudioMixingRule.MIX_ROLE_PLAYERS);
-            int mixRolePlayersConstant = audioMixingRuleClass.getField("MIX_ROLE_PLAYERS").getInt(null);
-            Method setTargetMixRoleMethod = audioMixingRuleBuilderClass.getMethod("setTargetMixRole", int.class);
-            setTargetMixRoleMethod.invoke(audioMixingRuleBuilder, mixRolePlayersConstant);
-
-            int[] usages = {
-                    AudioAttributes.USAGE_ALARM,
-                    AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY,
-                    AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE,
-                    AudioAttributes.USAGE_ASSISTANCE_SONIFICATION,
-                    AudioAttributes.USAGE_ASSISTANT,
-                    AudioAttributes.USAGE_GAME,
-                    AudioAttributes.USAGE_MEDIA,
-                    AudioAttributes.USAGE_NOTIFICATION,
-                    AudioAttributes.USAGE_NOTIFICATION_EVENT,
-                    AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
-                    AudioAttributes.USAGE_UNKNOWN,
-                    AudioAttributes.USAGE_VOICE_COMMUNICATION,
-                    AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING,
-            };
-
-            int ruleMatchAttributeUsageConstant = audioMixingRuleClass.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null);
-            Method addMixRuleMethod = audioMixingRuleBuilderClass.getMethod("addMixRule", int.class, Object.class);
-
-            for (int usage : usages) {
-                AudioAttributes attributes = new AudioAttributes.Builder().setUsage(usage).build();
-                // audioMixingRuleBuilder.addMixRule(AudioMixingRule.RULE_MATCH_ATTRIBUTE_USAGE, attributes);
-                addMixRuleMethod.invoke(audioMixingRuleBuilder, ruleMatchAttributeUsageConstant, attributes);
-            }
-
-            // audioMixingRuleBuilder.voiceCommunicationCaptureAllowed(true);
-            Method voiceCommunicationCaptureAllowedMethod = audioMixingRuleBuilderClass.getMethod("voiceCommunicationCaptureAllowed", boolean.class);
-            voiceCommunicationCaptureAllowedMethod.invoke(audioMixingRuleBuilder, true);
-
-            // AudioMixingRule audioMixingRule = builder.build();
-            Object audioMixingRule = audioMixingRuleBuilderClass.getMethod("build").invoke(audioMixingRuleBuilder);
+            // Before the first update, nothing is captured with followDex: no app is on the DeX display yet
+            Object audioMixingRule = buildRule(followDex ? new java.util.HashSet<>() : null);
 
             Class<?> audioMixClass = Class.forName("android.media.audiopolicy.AudioMix");
             Class<?> audioMixBuilderClass = Class.forName("android.media.audiopolicy.AudioMix$Builder");
@@ -108,6 +142,8 @@ public final class AudioPlaybackCapture implements AudioCapture {
 
             // AudioPolicy audioPolicy = audioPolicyBuilder.build();
             Object audioPolicy = audioPolicyBuilderClass.getMethod("build").invoke(audioPolicyBuilder);
+            this.audioPolicy = audioPolicy;
+            this.audioMix = audioMix;
 
             // AudioManager.registerAudioPolicyStatic(audioPolicy);
             Method registerAudioPolicyStaticMethod = AudioManager.class.getDeclaredMethod("registerAudioPolicyStatic", audioPolicyClass);
@@ -139,10 +175,16 @@ public final class AudioPlaybackCapture implements AudioCapture {
         recorder = createAudioRecord();
         recorder.startRecording();
         reader = new AudioRecordReader(recorder);
+        if (followDex) {
+            followDexDisplay();
+        }
     }
 
     @Override
     public void stop() {
+        if (routing != null) {
+            routing.interrupt();
+        }
         if (recorder != null) {
             // Will call .stop() if necessary, without throwing an IllegalStateException
             recorder.release();

@@ -163,10 +163,11 @@ public struct PowerConfig: Codable, Equatable {
 
 public struct AudioConfig: Codable, Equatable {
     public enum Source: String, Codable, CaseIterable, Identifiable {
-        case output, playback, off
+        /// Apps shown in DeX play on the Mac, apps on the phone screen play on the phone.
+        case dex, output, playback, off
         public var id: String { rawValue }
     }
-    public var source: Source = .output
+    public var source: Source = .dex
     public var alsoOnPhone = false
     public var bufferMs = 40
     public var volume = 1.0
@@ -352,7 +353,8 @@ public struct ServerCommand {
         if a.source == .off {
             r.append("audio=false")
         } else {
-            r.append("audio_codec=raw"); r.append("audio_source=\(a.source.rawValue)")
+            r.append("audio_codec=raw")
+            if a.source == .dex { r.append("audio_source=playback"); r.append("dxm_audio_follow_dex=true") } else { r.append("audio_source=\(a.source.rawValue)") }
             if a.source == .playback && a.alsoOnPhone { r.append("audio_dup=true") }
         }
         // With automatic switching the phone must be able to fall asleep: keep_active would keep it awake for ever

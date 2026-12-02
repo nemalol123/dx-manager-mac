@@ -82,6 +82,7 @@ public class Options {
     private boolean dxmStartVdm;
     private boolean dxmAutoSwitch;
     private boolean dxmScreenGuard;
+    private boolean dxmAudioFollowDex;
     private boolean dxmScreenGuardStartHidden = true;
 
     private boolean keepActive;
@@ -306,6 +307,10 @@ public class Options {
         return dxmOwnPowerGroup;
     }
 
+    public boolean getDxmAudioFollowDex() {
+        return dxmAudioFollowDex;
+    }
+
     public boolean getDxmScreenGuard() {
         return dxmScreenGuard;
     }
@@ -408,6 +413,9 @@ public class Options {
                     break;
                 case "dxm_own_power_group":
                     options.dxmOwnPowerGroup = Boolean.parseBoolean(value);
+                    break;
+                case "dxm_audio_follow_dex":
+                    options.dxmAudioFollowDex = Boolean.parseBoolean(value);
                     break;
                 case "dxm_screen_guard":
                     options.dxmScreenGuard = Boolean.parseBoolean(value);

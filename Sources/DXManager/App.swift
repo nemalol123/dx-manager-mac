@@ -33,6 +33,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var terminating = false
     private var signals: [DispatchSourceSignal] = []
 
+    func applicationWillFinishLaunching(_ n: Notification) {
+        // One instance only: a second one would fight over the phone and overwrite the settings
+        let me = ProcessInfo.processInfo.processIdentifier
+        if let id = Bundle.main.bundleIdentifier,
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0.processIdentifier != me }) {
+            other.activate()
+            exit(0)
+        }
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.setActivationPolicy(.regular)
         // A terminated application still puts the phone back

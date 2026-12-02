@@ -177,7 +177,8 @@ struct SettingsView: View {
 
     @ViewBuilder private var audio: some View {
         Picker(tr("Source", "Источник"), selection: bind(\.audio.source)) {
-            Text(tr("System output (muted on the phone)", "Системный звук (на телефоне выключен)")).tag(AudioConfig.Source.output)
+            Text(tr("Apps in DeX on the Mac, apps on the phone on the phone", "Приложения DeX — на Mac, приложения телефона — на телефоне")).tag(AudioConfig.Source.dex)
+            Text(tr("All system sound on the Mac (muted on the phone)", "Весь системный звук на Mac (на телефоне выключен)")).tag(AudioConfig.Source.output)
             Text(tr("Application playback", "Воспроизведение приложений")).tag(AudioConfig.Source.playback)
             Text(tr("Off", "Выключено")).tag(AudioConfig.Source.off)
         }
