@@ -1,0 +1,100 @@
+import SwiftUI
+import AppKit
+import DXCore
+
+/// Stand-in for the DeX taskbar while the phone is locked: One UI stops drawing its own there, the strip stays empty.
+/// Only what the owner already allowed by keeping DeX running when locked: open windows, apps, home, back.
+struct LockedTaskbarView: View {
+    @ObservedObject var model: AppModel
+    @State private var showApps = false
+
+    var body: some View {
+        GeometryReader { g in
+            let h = g.size.height, icon = max(18, h * 0.72)
+            HStack(spacing: h * 0.25) {
+                HStack(spacing: h * 0.1) {
+                    key("chevron.backward", 4, tr("Back", "Назад"), h)
+                    key("circle", 3, tr("Home", "Домой"), h)
+                    key("square.on.square", 187, tr("Recent apps", "Недавние"), h)
+                }
+                Divider().frame(height: h * 0.6)
+                HStack(spacing: h * 0.18) {
+                    Button { showApps.toggle() } label: {
+                        Image(systemName: "square.grid.3x3.fill").font(.system(size: h * 0.42)).frame(width: icon, height: icon)
+                    }
+                    .buttonStyle(.plain).help(tr("All apps", "Все приложения")).accessibilityLabel(tr("All apps", "Все приложения"))
+                    .popover(isPresented: $showApps, arrowEdge: .top) { AppGrid(model: model) { showApps = false } }
+                    ForEach(model.runningApps) { app in
+                        Button { model.focus(app) } label: {
+                            VStack(spacing: 1) {
+                                AppIcon(image: model.icon(for: app.package), size: icon)
+                                Capsule().fill(app.visible ? Color.accentColor : Color.white.opacity(0.45)).frame(width: app.visible ? h * 0.32 : h * 0.12, height: 2)
+                            }
+                        }
+                        .buttonStyle(.plain).help(model.label(for: app.package)).accessibilityLabel(model.label(for: app.package))
+                    }
+                }
+                Spacer(minLength: 0)
+                Label(tr("Phone locked", "Телефон заблокирован"), systemImage: "lock.fill")
+                    .font(.system(size: max(10, h * 0.36), weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                    .help(tr("One UI hides the DeX taskbar while the phone is locked; DX Manager shows this one instead.",
+                             "One UI прячет панель задач DeX, пока телефон заблокирован; DX Manager показывает эту вместо неё."))
+            }
+            .padding(.horizontal, h * 0.4)
+            .frame(width: g.size.width, height: h)
+            .background(Color.black.opacity(0.72))
+            .foregroundStyle(.white)
+        }
+    }
+
+    private func key(_ symbol: String, _ code: Int32, _ help: String, _ h: CGFloat) -> some View {
+        Button { model.pressKey(code) } label: {
+            Image(systemName: symbol).font(.system(size: h * 0.4, weight: .semibold)).frame(width: h * 0.95, height: h * 0.95).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help)
+    }
+}
+
+private struct AppIcon: View {
+    let image: NSImage?
+    let size: CGFloat
+    var body: some View {
+        if let image { Image(nsImage: image).resizable().interpolation(.high).frame(width: size, height: size) }
+        else { RoundedRectangle(cornerRadius: size * 0.25).fill(Color.white.opacity(0.25)).frame(width: size, height: size) }
+    }
+}
+
+private struct AppGrid: View {
+    @ObservedObject var model: AppModel
+    let close: () -> Void
+    @State private var query = ""
+
+    var body: some View {
+        let apps = model.launcherApps.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) || $0.package.localizedCaseInsensitiveContains(query) }
+        VStack(spacing: 10) {
+            TextField(tr("Search apps", "Поиск приложений"), text: $query).textFieldStyle(.roundedBorder)
+            if model.launcherApps.isEmpty {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(84), spacing: 6), count: 6), spacing: 12) {
+                        ForEach(apps) { app in
+                            Button { model.open(app); close() } label: {
+                                VStack(spacing: 5) {
+                                    AppIcon(image: app.icon.flatMap { NSImage(data: $0) }, size: 44)
+                                    Text(app.label).font(.caption).lineLimit(2).multilineTextAlignment(.center).frame(width: 80, height: 30, alignment: .top)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .frame(height: 380)
+            }
+        }
+        .padding(14)
+        .frame(width: 560)
+    }
+}

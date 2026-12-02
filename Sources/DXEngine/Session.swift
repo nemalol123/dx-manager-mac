@@ -733,6 +733,37 @@ public final class Session {
         }
     }
 
+    // MARK: Mac-side taskbar (while One UI hides its own over the keyguard)
+
+    /// Launchable apps with labels and icons, read with the server jar of this session.
+    public func loadLauncherApps(_ done: @escaping ([LauncherApp]) -> Void) {
+        // The running server deletes its jar at start: a copy is pushed for the read and removed after it
+        let adb = self.adb, serial = self.serial, jar = serverData, path = LauncherApp.remotePath
+        DispatchQueue.global(qos: .utility).async {
+            var apps: [LauncherApp] = []
+            if (try? adb.push(serial, data: jar, to: path)) != nil {
+                apps = LauncherApp.parse((try? adb.shell(serial, LauncherApp.command(serverPath: path) + "; rm -f " + path, timeout: 30).stdout) ?? "")
+            }
+            DispatchQueue.main.async { done(apps) }
+        }
+    }
+    /// App windows on the DeX display, minimized ones included.
+    public func runningApps(_ done: @escaping ([RunningApp]) -> Void) {
+        work.async { [self] in
+            guard let id = displayID else { DispatchQueue.main.async { done([]) }; return }
+            let adb = self.adb, serial = self.serial
+            DispatchQueue.global(qos: .utility).async {
+                let apps = RunningApp.parse((try? adb.shell(serial, RunningApp.command, timeout: 6).stdout) ?? "", display: id)
+                DispatchQueue.main.async { done(apps) }
+            }
+        }
+    }
+    /// A key press for the DeX display (home, back, recents).
+    public func press(keycode: Int32) {
+        queue.push(.key(down: true, code: keycode, repeat: 0, meta: 0))
+        queue.push(.key(down: false, code: keycode, repeat: 0, meta: 0))
+    }
+
     public func launch(component: String, profile: AppProfile, completion: @escaping (Error?) -> Void) {
         work.async { [self] in
             do {

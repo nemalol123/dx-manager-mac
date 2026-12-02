@@ -518,3 +518,36 @@ final class SettingsTests: XCTestCase {
     }
     func testNoSecretsStored() throws { let json = String(decoding: try JSONEncoder().encode(AppSettings()), as: UTF8.self).lowercased(); for w in ["code\":", "password", "secret", "pairing"] { XCTAssertFalse(json.contains(w), w) } }
 }
+
+final class TaskbarTests: XCTestCase {
+    func testLauncherApps() {
+        let png = Data([0x89, 0x50, 0x4E, 0x47]).base64EncodedString()
+        let apps = LauncherApp.parse("com.android.settings\tcom.android.settings/.Settings\tНастройки\t\(png)\nbroken line\ncom.google.android.gm\tcom.google.android.gm/.Gm\t\t\ncom.android.settings\tcom.android.settings/.Other\tДубль\t\n")
+        XCTAssertEqual(Set(apps.map(\.label)), ["com.google.android.gm", "Настройки"])
+        XCTAssertEqual(apps.first { $0.package == "com.android.settings" }?.icon, Data([0x89, 0x50, 0x4E, 0x47]))
+        XCTAssertEqual(apps.first { $0.package == "com.android.settings" }?.component, "com.android.settings/.Settings")
+        XCTAssertNil(apps.first { $0.package == "com.google.android.gm" }?.icon)
+        XCTAssertEqual(LauncherApp.command(serverPath: "/data/local/tmp/x.jar"), "CLASSPATH=/data/local/tmp/x.jar app_process / com.genymobile.scrcpy.AppInfo 64")
+    }
+    func testRunningApps() {
+        let dump = """
+        RootTask id=5 bounds=[0,0][1080,2340] displayId=0 userId=0
+          taskId=6: com.google.android.gm/.Gm bounds=[0,0][1080,2340] userId=0 visible=true
+        RootTask id=8893 bounds=[0,0][3024,1898] displayId=282 userId=0
+         configuration={1.0 winConfig={ mBounds=Rect(0, 0 - 3024, 1898) }}
+          taskId=8898: com.android.settings/com.android.settings.Settings bounds=[0,0][1920,1349] userId=0 visible=true topActivity=ComponentInfo{x/y}
+          taskId=8899: com.android.settings/com.android.settings.SubSettings bounds=[0,0][900,900] userId=0 visible=true
+        RootTask id=8891 bounds=[0,0][3024,1898] displayId=282 userId=0
+          taskId=8892: com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher bounds=[0,0][3024,1898] userId=0 visible=true
+        RootTask id=8894 bounds=[0,0][3024,1898] displayId=282 userId=0
+          taskId=8894: unknown bounds=[0,0][3024,1898] userId=0 visible=false
+          taskId=8901: com.pinterest/.Main bounds=[0,0][800,600] userId=0 visible=false
+        """
+        let apps = RunningApp.parse(dump, display: 282)
+        XCTAssertEqual(apps.map(\.taskID), [8898, 8901])
+        XCTAssertEqual(apps.map(\.visible), [true, false])
+        XCTAssertEqual(apps.first?.package, "com.android.settings")
+        XCTAssertEqual(RunningApp.parse(dump, display: 28), [])
+        XCTAssertEqual(LockedTaskbar.height(dpi: 320), 56)
+    }
+}

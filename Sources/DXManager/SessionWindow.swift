@@ -301,6 +301,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
     private let overlay = NSHostingView(rootView: AnyView(EmptyView()))
     private let switchView = NSHostingView(rootView: AnyView(EmptyView()))
     private let hud: NSHostingView<AnyView>
+    private let taskbar: NSHostingView<AnyView>
     private var monitor: Any?
     private weak var session: Session?
     private var clipboardTimer: Timer?
@@ -326,6 +327,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         video = VideoView(frame: NSRect(origin: .zero, size: size))
         hud = NSHostingView(rootView: AnyView(HUDView(model: model)))
+        taskbar = NSHostingView(rootView: AnyView(LockedTaskbarView(model: model)))
         super.init(window: w)
         w.title = "DeX — \(title)"
         w.center()
@@ -344,6 +346,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         root.wantsLayer = true
         for v in [video, switchView, overlay, hud] as [NSView] { v.frame = root.bounds; v.autoresizingMask = [.width, .height]; root.addSubview(v) }
         overlay.isHidden = true; hud.isHidden = true; switchView.isHidden = true; switchView.alphaValue = 0
+        taskbar.isHidden = true; root.addSubview(taskbar, positioned: .below, relativeTo: switchView)
         w.contentView = root
         w.makeFirstResponder(video)
         video.onResize = { [weak self] s, k in self?.session?.windowResized(s, scale: k) }
@@ -386,6 +389,24 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         }, completionHandler: { [weak self] in if !on { self?.switchView.isHidden = true } })
     }
 
+    /// Mac-side taskbar over the empty strip One UI leaves at the bottom of DeX while the phone is locked.
+    func setLockedTaskbar(_ on: Bool) {
+        taskbar.isHidden = !on
+        if on { layoutTaskbar() }
+    }
+    private func layoutTaskbar() {
+        guard let root = window?.contentView, let s = session else { return }
+        // The video is fitted into the window: the bar follows its bottom edge and width
+        let b = root.bounds, d = s.displaySize
+        guard d.width > 0, d.height > 0, b.width > 0 else { return }
+        let k = min(b.width / CGFloat(d.width), b.height / CGFloat(d.height))
+        let w = CGFloat(d.width) * k, h = CGFloat(d.height) * k
+        let bar = max(24, CGFloat(LockedTaskbar.height(dpi: s.displayDPI)) * k)
+        taskbar.frame = NSRect(x: (b.width - w) / 2, y: (b.height - h) / 2, width: w, height: bar)
+    }
+    func windowDidResize(_ n: Notification) { if !taskbar.isHidden { layoutTaskbar() } }
+    func enterFullScreen() { if window?.styleMask.contains(.fullScreen) == false { window?.toggleFullScreen(nil) } }
+
     func setAlwaysOnTop(_ on: Bool) { if window?.styleMask.contains(.fullScreen) == true { return }; window?.level = on ? .floating : .normal }
     func setHUD(_ on: Bool) { hud.isHidden = !on }
     func updateInput(_ i: InputConfig) { video.releaseAll(); video.input = i }
@@ -427,7 +448,15 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
     func windowDidResignKey(_ n: Notification) { video.releaseAll() }
     // A floating window cannot enter full screen: "always on top" pauses while full screen
     func windowWillEnterFullScreen(_ n: Notification) { window?.level = .normal }
-    func windowDidExitFullScreen(_ n: Notification) { setAlwaysOnTop(model.settings.alwaysOnTop) }
+    /// Zoom (double-click on the title bar, ⌥-click on the green button) means "bigger": DeX goes full screen instead
+    func windowShouldZoom(_ w: NSWindow, toFrame f: NSRect) -> Bool { enterFullScreen(); return false }
+    func windowDidEnterFullScreen(_ n: Notification) { if !model.settings.fullscreenOnConnect { model.settings.fullscreenOnConnect = true }; layoutTaskbarIfShown() }
+    func windowDidExitFullScreen(_ n: Notification) {
+        setAlwaysOnTop(model.settings.alwaysOnTop)
+        if !closing, !model.quitting, model.session != nil, model.settings.fullscreenOnConnect { model.settings.fullscreenOnConnect = false }
+        layoutTaskbarIfShown()
+    }
+    private func layoutTaskbarIfShown() { if !taskbar.isHidden { layoutTaskbar() } }
     func windowWillClose(_ n: Notification) {
         if let w = window, !w.styleMask.contains(.fullScreen) { model.settings.windowFrame = NSStringFromRect(w.frame) }
         if !closing { closing = true; model.disconnect() }

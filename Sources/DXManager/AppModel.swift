@@ -36,6 +36,13 @@ final class AppModel: ObservableObject {
     @Published var mdns: [MDNSService] = []
     @Published var recording = false
     @Published var notes: [String] = []
+    /// Mac-side taskbar while the phone is locked (One UI hides the DeX taskbar over the keyguard)
+    /// Quitting: macOS takes windows out of full screen on the way out, which is not the person's choice
+    var quitting = false
+    @Published var phoneLocked = false
+    @Published var launcherApps: [LauncherApp] = []
+    @Published var runningApps: [RunningApp] = []
+    private var runningTimer: Timer?
 
     let store = SettingsStore(url: SettingsStore.defaultDirectory.appendingPathComponent("settings.json"))
     let journal = StateJournal(url: SettingsStore.defaultDirectory.appendingPathComponent("journal.json"))
@@ -166,14 +173,18 @@ final class AppModel: ObservableObject {
                                 size: w.backingSize, backingScale: w.backingScale)
             session = s; window = w
             s.onState = { [weak self] st in self?.stateChanged(st) }
-            s.onInfo = { [weak self] in self?.phoneScreenOff = self?.session?.phoneScreenOff ?? false; self?.notes = self?.session?.notes ?? [] }
+            s.onInfo = { [weak self] in
+                self?.phoneScreenOff = self?.session?.phoneScreenOff ?? false; self?.notes = self?.session?.notes ?? []
+                self?.updateLockedTaskbar()
+            }
             s.onClipboard = { [weak w] text in w?.receiveClipboard(text) }
             s.onSwitching = { [weak w] on in w?.setSwitching(on) }
             w.attach(s)
             w.showWindow(nil)
             w.setAlwaysOnTop(settings.alwaysOnTop)
             w.setHUD(settings.showHUD)
-            if settings.fullscreenOnConnect { w.window?.toggleFullScreen(nil) }
+            // Opens the way it was left: in full screen if the last DeX window was
+            if settings.fullscreenOnConnect { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak w] in w?.enterFullScreen() } }
             _ = ProcessMetrics.cpuPercent()
             metricTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.metrics = self?.session?.metrics() ?? [] } }
             s.start()
@@ -183,6 +194,7 @@ final class AppModel: ObservableObject {
     private func stateChanged(_ s: SessionState) {
         state = s
         window?.show(state: s)
+        updateLockedTaskbar()
         if case .failed(let m) = s {
             alert = m
             endSession()
@@ -196,6 +208,7 @@ final class AppModel: ObservableObject {
 
     private func endSession() {
         metricTimer?.invalidate(); metricTimer = nil
+        runningTimer?.invalidate(); runningTimer = nil; phoneLocked = false; runningApps = []
         window?.detachAndClose(); window = nil
         session?.onState = nil
         session?.renderer.stop()
@@ -282,6 +295,33 @@ final class AppModel: ObservableObject {
             if let i = self?.session?.info { self?.pending = self?.journal.pending(i.hardwareSerial) ?? [] }
         }
     }
+    // MARK: Taskbar while the phone is locked
+
+    private func updateLockedTaskbar() {
+        let on = state == .running && session?.phone.locked == true
+        guard on != phoneLocked else { return }
+        phoneLocked = on
+        window?.setLockedTaskbar(on)
+        runningTimer?.invalidate(); runningTimer = nil
+        guard on else { return }
+        if launcherApps.isEmpty { session?.loadLauncherApps { [weak self] in self?.launcherApps = $0 } }
+        refreshRunningApps()
+        runningTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshRunningApps() } }
+    }
+    func refreshRunningApps() { session?.runningApps { [weak self] in self?.runningApps = $0 } }
+    func open(_ app: LauncherApp) { start(app.component, profile: settings.appProfiles[app.package] ?? .standard) }
+    /// Brings an app window to the front (a minimized one comes back).
+    func focus(_ app: RunningApp) { start(app.component, profile: .standard) }
+    private func start(_ component: String, profile: AppProfile) {
+        session?.launch(component: component, profile: profile) { [weak self] e in
+            if let e { self?.alert = e.localizedDescription }
+            self?.refreshRunningApps()
+        }
+    }
+    func icon(for package: String) -> NSImage? { launcherApps.first { $0.package == package }?.icon.flatMap { NSImage(data: $0) } }
+    func label(for package: String) -> String { launcherApps.first { $0.package == package }?.label ?? package }
+    func pressKey(_ code: Int32) { session?.press(keycode: code); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.refreshRunningApps() } }
+
     func restorePhone() {
         guard let i = selectedInfo, let serial = selected else { return }
         let st = deviceState

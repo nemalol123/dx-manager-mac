@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating, AppModel.shared.session != nil else { return .terminateNow }
         terminating = true
+        AppModel.shared.quitting = true
         AppModel.shared.disconnect { DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { app.reply(toApplicationShouldTerminate: true) } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { app.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
