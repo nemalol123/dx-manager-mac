@@ -392,9 +392,33 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
 
     func show(state: SessionState) {
         video.input = model.settings.session.input
-        let visible = state != .running
+        switch state {
+        case .running: break
+        case .paused: break
+        default: veil = true; veilTimeout?.cancel()
+        }
+        if state == .running, veil {
+            // Until the DeX desktop is ready: the launcher chooser and the desk name One UI shows stay under the curtain
+            let item = DispatchWorkItem { [weak self] in self?.desktopReady() }
+            veilTimeout = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: item)
+        }
+        let visible = state != .running || veil
         overlay.isHidden = !visible
-        if visible { overlay.rootView = AnyView(StateOverlay(state: state)) }
+        if visible { overlay.rootView = AnyView(StateOverlay(state: state == .running ? .preparing("Starting DeX") : state, opaque: state == .running)) }
+        lastState = state
+    }
+    private var veil = true, lastState: SessionState = .idle
+    private var veilTimeout: DispatchWorkItem?
+    /// The DeX desktop is in place: the picture is shown a moment later (the desk name One UI flashes is gone by then).
+    func desktopReady() {
+        guard veil else { return }
+        veilTimeout?.cancel()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            guard let self, self.veil else { return }
+            self.veil = false
+            if self.lastState == .running { self.overlay.isHidden = true }
+        }
     }
     /// Smooth dimming while DeX moves between the desktop and the independent display.
     func setSwitching(_ on: Bool) {
@@ -583,6 +607,8 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
 
 struct StateOverlay: View {
     let state: SessionState
+    /// Hides what One UI shows while it sets the desktop up (launcher chooser, desk name)
+    var opaque = false
     var body: some View {
         VStack(spacing: 14) {
             switch state {
@@ -596,7 +622,7 @@ struct StateOverlay: View {
         .padding(36)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.opacity(0.35))
+        .background(Color.black.opacity(opaque ? 1 : 0.35))
         .allowsHitTesting(false)
     }
 }

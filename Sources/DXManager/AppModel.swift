@@ -179,6 +179,7 @@ final class AppModel: ObservableObject {
             }
             s.onClipboard = { [weak w] text in w?.receiveClipboard(text) }
             s.onSwitching = { [weak w] on in w?.setSwitching(on) }
+            s.onDesktopReady = { [weak w] in w?.desktopReady() }
             w.attach(s)
             w.showWindow(nil)
             w.setAlwaysOnTop(settings.alwaysOnTop)

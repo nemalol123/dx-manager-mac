@@ -89,6 +89,9 @@ public final class Session {
     public var onInfo: (() -> Void)?
     /// Display switch in progress (the window dims meanwhile).
     public var onSwitching: ((Bool) -> Void)?
+    /// The DeX desktop is in place (the One UI launcher chooser removed): the picture can be shown.
+    public var onDesktopReady: (() -> Void)?
+    private var desktopReady = false, displayCreated = Date.distantPast, chooserRemoved = false
 
     private let work = DispatchQueue(label: "session", qos: .userInitiated)
     private var connection: ScrcpyConnection?
@@ -308,7 +311,8 @@ public final class Session {
                 }
                 self.displayID = id; self.displayDPI = dpi; self.displaySize = size
                 DispatchQueue.main.async { self.onInfo?() }
-                if c.display.mode == .desktop && !self.hostIndependent { self.settle(display: id, g: g, tries: 8) }
+                self.desktopReady = false; self.chooserRemoved = false; self.displayCreated = Date()
+                if c.display.mode == .desktop && !self.hostIndependent { self.settle(display: id, g: g, tries: 14) } else { self.markDesktopReady() }
             }
         }
         try conn.open(server: serverData)
@@ -337,17 +341,28 @@ public final class Session {
     /// - an implicit SECONDARY_HOME intent may open an app chooser (race in the shell): exactly that task is removed, nothing is chosen;
     /// - windows restored from a display of another size may lie outside of the screen: they are moved back.
     private func settle(display: Int, g: Int, tries: Int) {
-        guard tries > 0, g == generation else { return }
-        work.asyncAfter(deadline: .now() + 0.45) { [self] in
+        guard tries > 0, g == generation else { if g == generation { markDesktopReady() }; return }
+        // Quick at first: the chooser One UI opens on a new display is removed before it is seen
+        work.asyncAfter(deadline: .now() + (desktopReady ? 0.45 : 0.1)) { [self] in
             guard g == generation else { return }
             let tasks = AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: display)
+            var chooser = false
             for t in tasks where t.isHomeChooser {
+                chooser = true
                 _ = try? adb.shell(serial, "am stack remove \(t.id)", timeout: 5)
+                chooserRemoved = true
                 dxlog("removed the home chooser opened by One UI")
             }
             fit(tasks)
+            let launcher = tasks.contains { $0.description.contains("SecondaryLauncher") }
+            if !desktopReady, !chooser, launcher, chooserRemoved || Date().timeIntervalSince(displayCreated) > 1.6 { markDesktopReady() }
             settle(display: display, g: g, tries: tries - 1)
         }
+    }
+    private func markDesktopReady() {
+        guard !desktopReady else { return }
+        desktopReady = true
+        DispatchQueue.main.async { self.onDesktopReady?() }
     }
 
     private var fitted = Set<Int>()
