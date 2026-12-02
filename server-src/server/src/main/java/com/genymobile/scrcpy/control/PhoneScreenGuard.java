@@ -21,7 +21,7 @@ import java.util.Set;
  * <ul>
  *     <li>Power button while the panel is off: the phone fell asleep, it is woken up at once and its (lock) screen is shown.</li>
  *     <li>Power button while the panel is on: the phone fell asleep, it is woken up at once and its panel is switched off.</li>
- *     <li>Touch, pen or volume key while the panel is off: the panel is switched on.</li>
+ *     <li>Pen or volume key while the panel is off: the panel is switched on (the touchscreen itself is off with the panel).</li>
  *     <li>Panel on and the phone untouched for its screen timeout (10 s on the lock screen): the panel is switched off.</li>
  * </ul>
  * Only real input devices of the phone count as phone activity (read with getevent), never the input injected for DeX.
@@ -136,9 +136,14 @@ public final class PhoneScreenGuard {
                         Device.pressReleaseKeycode(KeyEvent.KEYCODE_WAKEUP, 0, Device.INJECT_MODE_ASYNC);
                         lastPhoneInput = now;
                         blankWhenAwake = !show;
-                        panelHidden = false;
-                        Ln.i(show ? "Phone woken up: lock screen shown" : "Phone turned off: kept awake with its panel off");
                         Thread.sleep(250);
+                        if (show) {
+                            // Waking up does not undo the panel power mode set by us: switch it on explicitly
+                            setPanel(true);
+                            Ln.i("Phone woken up: lock screen shown");
+                        } else {
+                            Ln.i("Phone turned off: kept awake with its panel off");
+                        }
                         continue;
                     }
                     if (blankWhenAwake) {
