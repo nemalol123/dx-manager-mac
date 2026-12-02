@@ -95,6 +95,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
     private final boolean clipboardAutosync;
     private final boolean powerOn;
     private final boolean keepActive;
+    private final PhoneScreenGuard screenGuard;
 
     private final KeyCharacterMap charMap = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
 
@@ -127,6 +128,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
             this.clipboardAutosync = false;
             this.powerOn = false;
             this.keepActive = false;
+            this.screenGuard = null;
             return;
         }
 
@@ -135,6 +137,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         this.clipboardAutosync = options.getClipboardAutosync();
         this.powerOn = options.getPowerOn();
         this.keepActive = options.getKeepActive();
+        this.screenGuard = options.getDxmScreenGuard() ? new PhoneScreenGuard(cleanUp, options.getDxmScreenGuardStartHidden()) : null;
         initPointers();
         sender = new DeviceMessageSender(controlChannel);
 
@@ -286,6 +289,9 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         if (keepActive) {
             startKeepActiveThread();
         }
+        if (screenGuard != null) {
+            screenGuard.start();
+        }
 
         thread = new Thread(() -> {
             try {
@@ -308,6 +314,9 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
 
     @Override
     public void stop() {
+        if (screenGuard != null) {
+            screenGuard.stop();
+        }
         if (keepActiveThread != null) {
             keepActiveThread.interrupt();
         }
@@ -992,6 +1001,10 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
     }
 
     private void setDisplayPower(boolean on) {
+        if (screenGuard != null) {
+            screenGuard.request(on);
+            return;
+        }
         // Change the power of the main display when mirroring a virtual display
         int targetDisplayId = displayId != Device.DISPLAY_ID_NONE ? displayId : 0;
         boolean setDisplayPowerOk = Device.setDisplayPower(targetDisplayId, on);

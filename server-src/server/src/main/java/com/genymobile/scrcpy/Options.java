@@ -81,6 +81,8 @@ public class Options {
     private int dxmVdmAssociation = -1;
     private boolean dxmStartVdm;
     private boolean dxmAutoSwitch;
+    private boolean dxmScreenGuard;
+    private boolean dxmScreenGuardStartHidden = true;
 
     private boolean keepActive;
     private boolean ignoreVideoEncoderConstraints;
@@ -304,6 +306,14 @@ public class Options {
         return dxmOwnPowerGroup;
     }
 
+    public boolean getDxmScreenGuard() {
+        return dxmScreenGuard;
+    }
+
+    public boolean getDxmScreenGuardStartHidden() {
+        return dxmScreenGuardStartHidden;
+    }
+
     public boolean getDxmAutoSwitch() {
         return dxmAutoSwitch;
     }
@@ -398,6 +408,12 @@ public class Options {
                     break;
                 case "dxm_own_power_group":
                     options.dxmOwnPowerGroup = Boolean.parseBoolean(value);
+                    break;
+                case "dxm_screen_guard":
+                    options.dxmScreenGuard = Boolean.parseBoolean(value);
+                    break;
+                case "dxm_screen_guard_hidden":
+                    options.dxmScreenGuardStartHidden = Boolean.parseBoolean(value);
                     break;
                 case "dxm_auto_switch":
                     options.dxmAutoSwitch = Boolean.parseBoolean(value);

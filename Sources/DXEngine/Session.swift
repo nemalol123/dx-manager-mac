@@ -436,7 +436,7 @@ public final class Session {
             policy.reset()
             stats.resetRolling()
             set(.running)
-            if config.power.turnScreenOff && !(config.power.independentFromPhone && info.supportsDesktopDisplay) {
+            if config.power.turnScreenOff && connection?.command.arguments.contains("dxm_screen_guard=true") != true && !(config.power.independentFromPhone && info.supportsDesktopDisplay) {
                 // The stream must be established first: the phone must be awake when the display is created
                 work.asyncAfter(deadline: .now() + 0.8) { [self] in if g == generation { setPhoneScreen(on: false) } }
             }
@@ -533,10 +533,12 @@ public final class Session {
                 guard g == self.generation else { return }
                 let wasLocked = self.phone.locked == true
                 self.phone = p
-                if self.config.power.keepRunningWhenLocked && self.config.power.manageLockedScreen && !self.config.power.independentFromPhone { self.followLock(p, wasLocked: wasLocked) }
+                let guarded = self.connection?.command.arguments.contains("dxm_screen_guard=true") == true
+                if self.config.power.keepRunningWhenLocked && self.config.power.manageLockedScreen && !self.config.power.independentFromPhone && !guarded { self.followLock(p, wasLocked: wasLocked) }
                 let before = self.current
                 let independent = (self.config.power.independentFromPhone || self.config.power.autoSwitch) && self.connection?.command.vdmAssociation != nil
-                let after = SessionRules.afterPoll(before, phone: p, keepRunningWhenLocked: self.config.power.keepRunningWhenLocked, independent: independent)
+                // With the screen guard a sleeping phone is woken up within a fraction of a second: never pause for that
+                let after = SessionRules.afterPoll(before, phone: p, keepRunningWhenLocked: self.config.power.keepRunningWhenLocked, independent: independent || guarded)
                 if after != before {
                     self.set(after)
                     if case .paused = after {

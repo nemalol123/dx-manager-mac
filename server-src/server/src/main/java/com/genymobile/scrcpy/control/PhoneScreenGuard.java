@@ -1,0 +1,183 @@
+package com.genymobile.scrcpy.control;
+
+import com.genymobile.scrcpy.CleanUp;
+import com.genymobile.scrcpy.device.Device;
+import com.genymobile.scrcpy.util.Ln;
+import com.genymobile.scrcpy.util.Settings;
+import com.genymobile.scrcpy.video.AutoSwitcher;
+
+import android.os.SystemClock;
+import android.view.KeyEvent;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.util.HashSet;
+import java.util.Set;
+
+/**
+ * DX Manager: lets the owner use the phone while DeX runs, without DeX ever stopping.
+ * <p>
+ * The DeX display shares the power state of the phone (One UI 9), so the phone must stay awake: its panel is switched off instead.
+ * <ul>
+ *     <li>Power button while the panel is off: the phone fell asleep, it is woken up at once and its (lock) screen is shown.</li>
+ *     <li>Power button while the panel is on: the phone fell asleep, it is woken up at once and its panel is switched off.</li>
+ *     <li>Touch, pen or volume key while the panel is off: the panel is switched on.</li>
+ *     <li>Panel on and the phone untouched for its screen timeout (10 s on the lock screen): the panel is switched off.</li>
+ * </ul>
+ * Only real input devices of the phone count as phone activity (read with getevent), never the input injected for DeX.
+ */
+public final class PhoneScreenGuard {
+
+    private static final long PERIOD_MS = 150;
+    private static final long LOCKED_TIMEOUT_MS = 10_000;
+
+    private final CleanUp cleanUp;
+    private final boolean startHidden;
+    private volatile long lastPhoneInput = SystemClock.uptimeMillis();
+    private volatile boolean panelHidden;
+    private Thread thread;
+    private Process getevent;
+
+    public PhoneScreenGuard(CleanUp cleanUp, boolean startHidden) {
+        this.cleanUp = cleanUp;
+        this.startHidden = startHidden;
+    }
+
+    private void setPanel(boolean on) {
+        if (Device.setDisplayPower(0, on)) {
+            panelHidden = !on;
+            if (cleanUp != null) {
+                cleanUp.setRestoreDisplayPower(!on);
+            }
+            Ln.i("Phone panel " + (on ? "on" : "off"));
+        }
+    }
+
+    public boolean isPanelHidden() {
+        return panelHidden;
+    }
+
+    /** Switch the panel on or off on request of the client. */
+    public void request(boolean on) {
+        lastPhoneInput = SystemClock.uptimeMillis();
+        setPanel(on);
+    }
+
+    private static long screenTimeout() {
+        try {
+            String v = Settings.getValue(Settings.TABLE_SYSTEM, "screen_off_timeout");
+            long t = Long.parseLong(v.trim());
+            return t > 0 ? Math.min(t, 30 * 60_000L) : 60_000L;
+        } catch (Exception e) {
+            return 60_000L;
+        }
+    }
+
+    private void watchInput() {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"getevent", "-pl"});
+            Set<String> devices = new HashSet<>();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                String line, current = null;
+                while ((line = r.readLine()) != null) {
+                    if (line.startsWith("add device")) {
+                        current = line.substring(line.indexOf("/dev/"));
+                    } else if (current != null && line.trim().startsWith("name:")) {
+                        String name = line.substring(line.indexOf('"') + 1, line.lastIndexOf('"')).toLowerCase();
+                        boolean phone = !name.startsWith("dx manager") && !name.contains("scrcpy")
+                                && (name.contains("touchscreen") || name.contains("e-pen") || name.contains("resin") || name.equals("gpio-keys"));
+                        if (phone) {
+                            devices.add(current);
+                        }
+                    }
+                }
+            }
+            p.waitFor();
+            if (devices.isEmpty()) {
+                Ln.w("No phone input device found: touch detection disabled");
+                return;
+            }
+            String[] cmd = new String[devices.size() + 2];
+            cmd[0] = "getevent";
+            cmd[1] = "-q";
+            int i = 2;
+            for (String d : devices) {
+                cmd[i++] = d;
+            }
+            getevent = Runtime.getRuntime().exec(cmd);
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(getevent.getInputStream()))) {
+                while (r.readLine() != null) {
+                    lastPhoneInput = SystemClock.uptimeMillis();
+                }
+            }
+        } catch (Exception e) {
+            Ln.w("Phone input detection stopped: " + e.getMessage());
+        }
+    }
+
+    public void start() {
+        Thread inputThread = new Thread(this::watchInput, "dxm-phone-input");
+        inputThread.setDaemon(true);
+        inputThread.start();
+
+        thread = new Thread(() -> {
+            try {
+                if (startHidden) {
+                    setPanel(false);
+                }
+                long seenInput = lastPhoneInput;
+                boolean blankWhenAwake = false;
+                while (!Thread.currentThread().isInterrupted()) {
+                    Thread.sleep(PERIOD_MS);
+                    long now = SystemClock.uptimeMillis();
+                    if (!Device.isScreenOn(0)) {
+                        // Power button (or proximity): keep DeX alive, the phone wakes up at once
+                        boolean show = panelHidden;
+                        Device.pressReleaseKeycode(KeyEvent.KEYCODE_WAKEUP, 0, Device.INJECT_MODE_ASYNC);
+                        lastPhoneInput = now;
+                        blankWhenAwake = !show;
+                        panelHidden = false;
+                        Ln.i(show ? "Phone woken up: lock screen shown" : "Phone turned off: kept awake with its panel off");
+                        Thread.sleep(250);
+                        continue;
+                    }
+                    if (blankWhenAwake) {
+                        blankWhenAwake = false;
+                        setPanel(false);
+                        seenInput = lastPhoneInput;
+                        continue;
+                    }
+                    long input = lastPhoneInput;
+                    if (panelHidden) {
+                        if (input != seenInput) {
+                            // The owner touched the phone: show what is touched
+                            setPanel(true);
+                        }
+                    } else {
+                        boolean locked = !AutoSwitcher.phoneInUse();
+                        long timeout = locked ? LOCKED_TIMEOUT_MS : screenTimeout();
+                        if (now - input > timeout) {
+                            setPanel(false);
+                        }
+                    }
+                    seenInput = input;
+                }
+            } catch (InterruptedException e) {
+                // stopped
+            } catch (Throwable t) {
+                Ln.e("Phone screen guard stopped", t);
+            }
+        }, "dxm-screen-guard");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    public void stop() {
+        if (thread != null) {
+            thread.interrupt();
+        }
+        if (getevent != null) {
+            getevent.destroy();
+        }
+    }
+}

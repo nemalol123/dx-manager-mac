@@ -80,14 +80,20 @@ final class CommandTests: XCTestCase {
         XCTAssertFalse(a.arguments.contains("keep_active=true"), "the phone must be able to fall asleep"); XCTAssertTrue(a.arguments.contains("dxm_auto_switch=true"))
         XCTAssertEqual([UInt8](ControlMessage.switchHost(independent: true).encode()), [105, 1]); XCTAssertEqual([UInt8](ControlMessage.releasePreviousDisplay.encode()), [106])
     }
+    func testScreenGuard() {
+        XCTAssertTrue(cmd().arguments.contains("dxm_screen_guard=true"), "phone screen off by default, DeX never stops")
+        XCTAssertTrue(cmd { $0.power.keepActive = false }.arguments.contains("keep_active=true"), "the guard needs an awake phone")
+        XCTAssertFalse(cmd { $0.power.turnScreenOff = false }.arguments.contains("dxm_screen_guard=true"))
+        XCTAssertFalse(cmd({ $0.display.mode = .overlay }, overlay: 3).arguments.contains("dxm_screen_guard=true"))
+    }
     func testStayOnSettingIsNotTouchedByDefault() {
         XCTAssertFalse(cmd().arguments.contains("stay_awake=true"), "keep_active is enough, no global setting changed")
-        XCTAssertTrue(cmd { $0.power.keepActive = false }.arguments.contains("stay_awake=true"))
-        XCTAssertFalse(cmd({ $0.power.keepActive = false }, wifi: true).arguments.contains("stay_awake=true"))
+        XCTAssertTrue(cmd { $0.power.keepActive = false; $0.power.turnScreenOff = false }.arguments.contains("stay_awake=true"))
+        XCTAssertFalse(cmd({ $0.power.keepActive = false; $0.power.turnScreenOff = false }, wifi: true).arguments.contains("stay_awake=true"))
         XCTAssertFalse(cmd().arguments.contains("dxm_own_power_group=true"))
     }
     func testPowerOptions() {
-        let a = cmd { $0.power.keepActive = false; $0.power.preventSleep = false; $0.power.restoreScreen = false; $0.power.restorePowerSettings = false }.arguments
+        let a = cmd { $0.power.keepActive = false; $0.power.turnScreenOff = false; $0.power.preventSleep = false; $0.power.restoreScreen = false; $0.power.restorePowerSettings = false }.arguments
         XCTAssertFalse(a.contains("keep_active=true")); XCTAssertFalse(a.contains("stay_awake=true")); XCTAssertTrue(a.contains("cleanup=false"))
     }
     func testCodecOptions() {

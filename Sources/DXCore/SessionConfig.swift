@@ -356,7 +356,9 @@ public struct ServerCommand {
             if a.source == .playback && a.alsoOnPhone { r.append("audio_dup=true") }
         }
         // With automatic switching the phone must be able to fall asleep: keep_active would keep it awake for ever
-        if p.keepActive && !(p.autoSwitch && vdmAssociation != nil) { r.append("keep_active=true") }
+        // The screen guard needs an awake phone: keep_active is implied
+        if (p.keepActive || p.turnScreenOff) && !(p.autoSwitch && vdmAssociation != nil) { r.append("keep_active=true") }
+        if p.turnScreenOff && vdmAssociation == nil && overlayDisplayID == nil { r.append("dxm_screen_guard=true") }
         // stay_on_while_plugged_in only has an effect while charging
         // `keep_active` already keeps the phone awake; `stay_on_while_plugged_in` (a global setting) is only changed if explicitly asked
         if p.preventSleep && !p.keepActive && !wifi { r.append("stay_awake=true") }
