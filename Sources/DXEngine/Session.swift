@@ -799,6 +799,18 @@ public final class Session {
         }
     }
 
+    /// Whether DeX hides its own taskbar right now (an app in front hid the system bars).
+    public func deXTaskbarHidden(_ done: @escaping (Bool) -> Void) {
+        work.async { [self] in
+            guard let id = displayID else { DispatchQueue.main.async { done(false) }; return }
+            let adb = self.adb, serial = self.serial
+            DispatchQueue.global(qos: .utility).async {
+                let hidden = DeXTaskbarVisibility.hidden((try? adb.shell(serial, DeXTaskbarVisibility.command, timeout: 6).stdout) ?? "", display: id)
+                DispatchQueue.main.async { done(hidden) }
+            }
+        }
+    }
+
     /// A key press for the DeX display (home, back, recents).
     public func press(keycode: Int32) {
         queue.push(.key(down: true, code: keycode, repeat: 0, meta: 0))

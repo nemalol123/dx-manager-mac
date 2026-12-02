@@ -553,6 +553,14 @@ final class TaskbarTests: XCTestCase {
         XCTAssertEqual(apps.first?.package, "com.android.settings")
         XCTAssertEqual(RunningApp.parse(dump, display: 28), [])
         XCTAssertEqual(LockedTaskbar.heightPx, 56)
+        let nav = """
+          Display: mDisplayId=0 (organized)
+                InsetsSource id=cc620001 type=navigationBars frame=[0,3064][1440,3120] visible=true flags=SUPPRESS_SCRIM sideHint=BOTTOM
+          Display: mDisplayId=302 (organized)
+                InsetsSource id=3c1f0001 type=navigationBars frame=[0,670][1366,726] visible=false flags= sideHint=BOTTOM
+                mSource=InsetsSource id=3c1f0001 type=navigationBars frame=[0,670][1366,726] visible=true flags= sideHint=BOTTOM
+        """
+        XCTAssertTrue(DeXTaskbarVisibility.hidden(nav, display: 302)); XCTAssertFalse(DeXTaskbarVisibility.hidden(nav, display: 0)); XCTAssertFalse(DeXTaskbarVisibility.hidden(nav, display: 7))
         XCTAssertEqual(ImmersiveApps.parse("  activeTasks=[8658]\n  fullImmersiveTaskId=8658\n  fullImmersiveTaskId=null\n  fullImmersiveTaskId=8658"), [8658])
         XCTAssertTrue(ImmersiveApps.exitCommand(task: 8658, desk: 8985).contains("moveTaskOutOfDesk 8658") && ImmersiveApps.exitCommand(task: 8658, desk: 8985).hasSuffix("moveTaskToDesk 8658 8985 >/dev/null"))
         let vk = AndroidTask.parse("Display #299 (x):\n    * Task{1a8801 #8658 type=standard A=10390:com.vk.vkvideo U=0 rootTaskId=8985 visible=true mode=freeform sz=1}", display: 299)

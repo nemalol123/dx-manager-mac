@@ -11,6 +11,7 @@ final class VideoView: NSView {
     var onResize: ((PixelSize, Double) -> Void)?
     /// The pointer reached the top edge of the picture (where DeX would reveal a hidden window header).
     var onTopEdge: (() -> Void)?
+    var onBottomEdge: (() -> Void)?
     private var buttons: MouseButtons = []
     private var modifiers: KeyModifiers = []
     private var keyboard = HIDKeyboard()
@@ -77,7 +78,10 @@ final class VideoView: NSView {
         }
     }
     private func motion(_ e: NSEvent) {
-        if buttons.isEmpty, convert(e.locationInWindow, from: nil).y >= bounds.height - 4 { onTopEdge?() }
+        if buttons.isEmpty {
+            let y = convert(e.locationInWindow, from: nil).y
+            if y >= bounds.height - 4 { onTopEdge?() } else if y <= 4 { onBottomEdge?() }
+        }
         switch input.mouse {
         case .uhid:
             guard captured else { return }
@@ -361,6 +365,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         immersiveBar.isHidden = true; immersiveBar.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
         root.addSubview(immersiveBar, positioned: .below, relativeTo: switchView)
         video.onTopEdge = { [weak self] in self?.topEdge() }
+        video.onBottomEdge = { [weak self] in self?.bottomEdge() }
         w.contentView = root
         w.makeFirstResponder(video)
         video.onResize = { [weak self] s, k in self?.session?.windowResized(s, scale: k) }
@@ -405,8 +410,37 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
 
     /// Mac-side taskbar over the empty strip One UI leaves at the bottom of DeX while the phone is locked.
     func setLockedTaskbar(_ on: Bool) {
-        taskbar.isHidden = !on
-        if on { layoutTaskbar() }
+        lockedTaskbar = on
+        if !on { taskbarSuppressed = false }
+        updateTaskbar()
+    }
+    /// An app hid the system bars (full screen): the bar hides like the DeX one; the pointer at the bottom edge shows it a moment.
+    func setLockedTaskbarSuppressed(_ hidden: Bool) {
+        guard hidden != taskbarSuppressed else { return }
+        taskbarSuppressed = hidden
+        updateTaskbar()
+    }
+    private var lockedTaskbar = false, taskbarSuppressed = false, taskbarPeek = false
+    private var peekHide: DispatchWorkItem?
+    private func updateTaskbar() {
+        let show = lockedTaskbar && (!taskbarSuppressed || taskbarPeek)
+        taskbar.isHidden = !show
+        if show { layoutTaskbar() }
+    }
+    private func bottomEdge() {
+        guard lockedTaskbar, taskbarSuppressed else { return }
+        taskbarPeek = true; updateTaskbar()
+        peekHide?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            // Stays while the pointer is over it
+            if let w = self.window, self.taskbar.frame.contains(w.contentView?.convert(w.mouseLocationOutsideOfEventStream, from: nil) ?? .zero) {
+                self.bottomEdge(); return
+            }
+            self.taskbarPeek = false; self.updateTaskbar()
+        }
+        peekHide = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: item)
     }
     private func layoutTaskbar() {
         guard let root = window?.contentView, let s = session else { return }

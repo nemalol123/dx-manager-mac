@@ -85,3 +85,23 @@ public enum ImmersiveApps {
         desktopCommand + "moveTaskOutOfDesk \(task) >/dev/null && sleep 1 && " + desktopCommand + "moveTaskToDesk \(task) \(desk) >/dev/null"
     }
 }
+
+/// Whether DeX hides its taskbar on a display: an app in front hid the system bars (a video in full screen…),
+/// so the navigation bar inset of the display is not visible.
+public enum DeXTaskbarVisibility {
+    public static let command = "dumpsys window displays | grep -E '^ *Display: mDisplayId=|InsetsSource id=[0-9a-f]+ type=navigationBars'"
+
+    public static func hidden(_ text: String, display: Int) -> Bool {
+        var mine = false
+        for raw in text.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("Display: mDisplayId=") {
+                let id = Int(line.dropFirst("Display: mDisplayId=".count).prefix { $0.isNumber })
+                mine = id == display
+            } else if mine, line.hasPrefix("InsetsSource id="), line.contains("type=navigationBars") {
+                return line.contains("visible=false")
+            }
+        }
+        return false
+    }
+}

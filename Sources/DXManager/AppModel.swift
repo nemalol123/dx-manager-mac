@@ -312,7 +312,11 @@ final class AppModel: ObservableObject {
     var interfaceScale: Binding<Int> {
         Binding(get: { self.settings.session.display.shellScale }, set: { self.settings.session.display.shellScale = $0 })
     }
-    func refreshRunningApps() { session?.runningApps { [weak self] in self?.runningApps = $0 } }
+    func refreshRunningApps() {
+        session?.runningApps { [weak self] in self?.runningApps = $0 }
+        // Like the DeX taskbar: out of the way while an app shows something in full screen
+        if phoneLocked { session?.deXTaskbarHidden { [weak self] hidden in self?.window?.setLockedTaskbarSuppressed(hidden) } }
+    }
     func open(_ app: LauncherApp) { start(app.component, profile: settings.appProfiles[app.package] ?? .standard) }
     /// Brings an app window to the front (a minimized one comes back).
     func focus(_ app: RunningApp) { start(app.component, profile: .standard) }
