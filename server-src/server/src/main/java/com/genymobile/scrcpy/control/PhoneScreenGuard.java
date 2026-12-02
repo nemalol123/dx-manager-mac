@@ -97,19 +97,19 @@ public final class PhoneScreenGuard {
                 Ln.w("No phone input device found: touch detection disabled");
                 return;
             }
-            String[] cmd = new String[devices.size() + 2];
-            cmd[0] = "getevent";
-            cmd[1] = "-q";
-            int i = 2;
-            for (String d : devices) {
-                cmd[i++] = d;
-            }
-            getevent = Runtime.getRuntime().exec(cmd);
+            Ln.i("Phone input devices: " + devices);
+            // getevent reads one device or all of them: read all, keep the lines of the phone's own devices ("/dev/input/eventN: …")
+            getevent = Runtime.getRuntime().exec(new String[]{"getevent", "-q"});
             try (BufferedReader r = new BufferedReader(new InputStreamReader(getevent.getInputStream()))) {
-                while (r.readLine() != null) {
-                    lastPhoneInput = SystemClock.uptimeMillis();
+                String line;
+                while ((line = r.readLine()) != null) {
+                    int colon = line.indexOf(':');
+                    if (colon > 0 && devices.contains(line.substring(0, colon))) {
+                        lastPhoneInput = SystemClock.uptimeMillis();
+                    }
                 }
             }
+            Ln.w("Phone input detection ended");
         } catch (Exception e) {
             Ln.w("Phone input detection stopped: " + e.getMessage());
         }
