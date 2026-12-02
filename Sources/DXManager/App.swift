@@ -83,6 +83,10 @@ struct AppCommands: Commands {
             Button(tr("Screenshot", "Снимок экрана")) { model.screenshot() }.keyboardShortcut("s", modifiers: [.command, .option]).disabled(model.state != .running)
             Button(model.recording ? tr("Stop Recording", "Остановить запись") : tr("Record", "Записать")) { model.toggleRecording() }
                 .keyboardShortcut("v", modifiers: [.command, .option]).disabled(model.state != .running)
+            Button(tr("Show App Window Header", "Показать заголовок окна приложения")) { model.exitImmersive() }
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option]).disabled(model.state != .running)
+            Button(tr("Close App in Front", "Закрыть приложение на переднем плане")) { model.closeFrontApp() }
+                .keyboardShortcut("w", modifiers: [.command, .option]).disabled(model.state != .running)
             Picker(tr("Taskbar and Desktop Size", "Размер панели задач DeX"), selection: model.interfaceScale) {
                 ForEach(DisplayMath.interfaceScales, id: \.self) { Text("\($0) %").tag($0) }
             }

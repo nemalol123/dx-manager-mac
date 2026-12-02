@@ -9,6 +9,8 @@ final class VideoView: NSView {
     var input = InputConfig()
     var onDropFiles: (([URL]) -> Void)?
     var onResize: ((PixelSize, Double) -> Void)?
+    /// The pointer reached the top edge of the picture (where DeX would reveal a hidden window header).
+    var onTopEdge: (() -> Void)?
     private var buttons: MouseButtons = []
     private var modifiers: KeyModifiers = []
     private var keyboard = HIDKeyboard()
@@ -75,6 +77,7 @@ final class VideoView: NSView {
         }
     }
     private func motion(_ e: NSEvent) {
+        if buttons.isEmpty, convert(e.locationInWindow, from: nil).y >= bounds.height - 4 { onTopEdge?() }
         switch input.mouse {
         case .uhid:
             guard captured else { return }
@@ -302,6 +305,9 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
     private let switchView = NSHostingView(rootView: AnyView(EmptyView()))
     private let hud: NSHostingView<AnyView>
     private let taskbar: NSHostingView<AnyView>
+    private let immersiveBar = NSHostingView(rootView: AnyView(EmptyView()))
+    private var immersiveQuery = Date.distantPast
+    private var immersiveHide: DispatchWorkItem?
     private var monitor: Any?
     private weak var session: Session?
     private var clipboardTimer: Timer?
@@ -352,6 +358,9 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         for v in [video, switchView, overlay, hud] as [NSView] { v.frame = root.bounds; v.autoresizingMask = [.width, .height]; root.addSubview(v) }
         overlay.isHidden = true; hud.isHidden = true; switchView.isHidden = true; switchView.alphaValue = 0
         taskbar.isHidden = true; root.addSubview(taskbar, positioned: .below, relativeTo: switchView)
+        immersiveBar.isHidden = true; immersiveBar.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
+        root.addSubview(immersiveBar, positioned: .below, relativeTo: switchView)
+        video.onTopEdge = { [weak self] in self?.topEdge() }
         w.contentView = root
         w.makeFirstResponder(video)
         video.onResize = { [weak self] s, k in self?.session?.windowResized(s, scale: k) }
@@ -409,6 +418,32 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         let bar = max(24, CGFloat(LockedTaskbar.heightPx) * k)
         taskbar.frame = NSRect(x: (b.width - w) / 2, y: (b.height - h) / 2, width: w, height: bar)
     }
+    // MARK: App in full immersive mode (its header with the window buttons is hidden)
+
+    private func topEdge() {
+        guard immersiveBar.isHidden, Date().timeIntervalSince(immersiveQuery) > 1.5, let s = session else { return }
+        immersiveQuery = Date()
+        s.immersiveApp { [weak self] task in
+            guard let self, let task else { return }
+            let name = self.model.label(for: task.package)
+            self.immersiveBar.rootView = AnyView(ImmersiveBar(app: name, exit: { [weak self] in self?.hideImmersive(); self?.model.exitImmersive() },
+                                                              close: { [weak self] in self?.hideImmersive(); self?.model.closeFrontApp() },
+                                                              hover: { [weak self] inside in self?.keepImmersive(inside) }))
+            let b = self.window?.contentView?.bounds ?? .zero, w: CGFloat = 430, h: CGFloat = 40
+            self.immersiveBar.frame = NSRect(x: (b.width - w) / 2, y: b.height - h - 8, width: w, height: h)
+            self.immersiveBar.isHidden = false
+            self.keepImmersive(false)
+        }
+    }
+    private func keepImmersive(_ inside: Bool) {
+        immersiveHide?.cancel()
+        guard !inside else { return }
+        let item = DispatchWorkItem { [weak self] in self?.hideImmersive() }
+        immersiveHide = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: item)
+    }
+    private func hideImmersive() { immersiveHide?.cancel(); immersiveBar.isHidden = true }
+
     func windowDidResize(_ n: Notification) {
         if !taskbar.isHidden { layoutTaskbar() }
         guard let w = window, !transitioning, !w.styleMask.contains(.fullScreen), !w.inLiveResize else { return }

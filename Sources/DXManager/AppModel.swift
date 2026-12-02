@@ -322,8 +322,20 @@ final class AppModel: ObservableObject {
             self?.refreshRunningApps()
         }
     }
+    /// Header of an app window in full immersive mode shown again (normal window).
+    func exitImmersive() {
+        session?.immersiveApp { [weak self] task in
+            guard let task else { return }
+            self?.session?.exitImmersive(task) { self?.refreshRunningApps() }
+        }
+    }
+    func closeFrontApp() { session?.closeFrontApp { [weak self] in self?.refreshRunningApps() } }
     func icon(for package: String) -> NSImage? { launcherApps.first { $0.package == package }?.icon.flatMap { NSImage(data: $0) } }
-    func label(for package: String) -> String { launcherApps.first { $0.package == package }?.label ?? package }
+    func label(for package: String) -> String {
+        if let l = launcherApps.first(where: { $0.package == package })?.label { return l }
+        if launcherApps.isEmpty, session != nil { session?.loadLauncherApps { [weak self] in if self?.launcherApps.isEmpty == true { self?.launcherApps = $0 } } }
+        return package
+    }
     func pressKey(_ code: Int32) { session?.press(keycode: code); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.refreshRunningApps() } }
 
     func restorePhone() {

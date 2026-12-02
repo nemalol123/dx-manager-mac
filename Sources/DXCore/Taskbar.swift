@@ -63,3 +63,25 @@ public enum LockedTaskbar {
     /// Height of the DeX taskbar in display pixels: One UI 9 draws it 56 px high whatever the density (measured at 320 and 400 dpi).
     public static let heightPx = 56
 }
+
+/// Desktop "full immersive" state of WM Shell: the app fills the display and its header with the window buttons is hidden.
+/// One UI reveals the header when the pointer reaches the top, which does not happen on the DX Manager display.
+public enum ImmersiveApps {
+    public static let shellDump = "dumpsys activity service SystemUIService WMShell"
+    public static let desktopCommand = "dumpsys activity service SystemUIService WMShell desktopmode "
+
+    /// Task ids in full immersive mode (`fullImmersiveTaskId=N` of every desk).
+    public static func parse(_ dump: String) -> [Int] {
+        var ids: [Int] = []
+        for line in dump.split(separator: "\n") {
+            guard let r = line.range(of: "fullImmersiveTaskId=") else { continue }
+            if let id = Int(line[r.upperBound...].prefix { $0.isNumber }), !ids.contains(id) { ids.append(id) }
+        }
+        return ids
+    }
+
+    /// Back to a normal window with its header: out of the desk, then into it again (the immersive state is dropped).
+    public static func exitCommand(task: Int, desk: Int) -> String {
+        desktopCommand + "moveTaskOutOfDesk \(task) >/dev/null && sleep 1 && " + desktopCommand + "moveTaskToDesk \(task) \(desk) >/dev/null"
+    }
+}

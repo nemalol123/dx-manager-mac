@@ -765,6 +765,40 @@ public final class Session {
             }
         }
     }
+    /// The app window in full immersive mode on the DeX display, if any.
+    public func immersiveApp(_ done: @escaping (AndroidTask?) -> Void) {
+        work.async { [self] in
+            guard let id = displayID else { DispatchQueue.main.async { done(nil) }; return }
+            let adb = self.adb, serial = self.serial
+            DispatchQueue.global(qos: .userInitiated).async {
+                let ids = ImmersiveApps.parse((try? adb.shell(serial, ImmersiveApps.shellDump, timeout: 6).stdout) ?? "")
+                let tasks = ids.isEmpty ? [] : AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: id)
+                let task = tasks.first { ids.contains($0.id) }
+                DispatchQueue.main.async { done(task) }
+            }
+        }
+    }
+    /// Shows the header of an app window in full immersive mode again (a normal window).
+    public func exitImmersive(_ task: AndroidTask, done: (() -> Void)? = nil) {
+        let adb = self.adb, serial = self.serial
+        DispatchQueue.global(qos: .userInitiated).async {
+            if let desk = task.rootID { _ = try? adb.shell(serial, ImmersiveApps.exitCommand(task: task.id, desk: desk), timeout: 10) }
+            DispatchQueue.main.async { done?() }
+        }
+    }
+    /// Closes the app window in front on the DeX display (like its close button).
+    public func closeFrontApp(done: (() -> Void)? = nil) {
+        work.async { [self] in
+            guard let id = displayID else { DispatchQueue.main.async { done?() }; return }
+            let adb = self.adb, serial = self.serial
+            DispatchQueue.global(qos: .userInitiated).async {
+                let tasks = AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: id)
+                if let front = tasks.first(where: { $0.isApp && $0.visible }) { _ = try? adb.shell(serial, "am stack remove \(front.id)") }
+                DispatchQueue.main.async { done?() }
+            }
+        }
+    }
+
     /// A key press for the DeX display (home, back, recents).
     public func press(keycode: Int32) {
         queue.push(.key(down: true, code: keycode, repeat: 0, meta: 0))

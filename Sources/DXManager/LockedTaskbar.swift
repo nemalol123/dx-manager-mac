@@ -100,3 +100,23 @@ private struct AppGrid: View {
         .frame(width: 560)
     }
 }
+
+/// Shown at the top edge when the app in front is in full immersive mode: One UI would reveal its header there.
+struct ImmersiveBar: View {
+    let app: String
+    let exit: () -> Void
+    let close: () -> Void
+    let hover: (Bool) -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(app).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 4)
+            Button(action: exit) { Label(tr("Show header", "Показать заголовок"), systemImage: "macwindow") }
+            Button(role: .destructive, action: close) { Label(tr("Close", "Закрыть"), systemImage: "xmark") }
+        }
+        .buttonStyle(.bordered).controlSize(.small)
+        .padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial, in: Capsule())
+        .onHover(perform: hover)
+    }
+}

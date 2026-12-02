@@ -46,6 +46,17 @@ public struct AndroidTask: Equatable {
 
     /// Root of a desktop of the system shell ("Desk"); its id is the desk id.
     public var isDesk: Bool { description.contains("name=Desk ") }
+    /// Package of the task (`A=uid:package` or `I=package/activity`).
+    public var package: String {
+        for key in ["I=", "A="] {
+            guard let r = description.range(of: key) else { continue }
+            var v = String(description[r.upperBound...].prefix { $0 != " " && $0 != "}" })
+            if key == "A=", let c = v.firstIndex(of: ":") { v = String(v[v.index(after: c)...]) }
+            if key == "I=", let s = v.firstIndex(of: "/") { v = String(v[..<s]) }
+            return v
+        }
+        return ""
+    }
     /// A task of an application (not a desk, not the home, not the chooser).
     public var isApp: Bool { description.contains("type=standard") && !description.contains("name=") && !description.contains("ResolverActivity") }
     public var isAppWindow: Bool { mode == "freeform" && !description.contains("name=") && bounds != nil }
