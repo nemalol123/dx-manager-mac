@@ -374,7 +374,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
             guard let self, self.window?.isKeyWindow == true, self.window?.firstResponder === self.video, self.session != nil else { return e }
             return self.video.handleKey(e) ? nil : e
         }
-        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.syncClipboard() } }
+        // The clipboard timer runs only while this window is the key window (see windowDidBecomeKey)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -541,6 +541,16 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Clipboard (only while this window is the key window)
 
+    /// Not minimized and at least partly on screen.
+    var isDeXVisible: Bool { guard let w = window else { return false }; return w.isVisible && !w.isMiniaturized && w.occlusionState.contains(.visible) }
+
+    func windowDidBecomeKey(_ n: Notification) {
+        // A copy made in another app while this window was in the background is sent right away
+        syncClipboard()
+        guard !closing, clipboardTimer == nil else { return }
+        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.syncClipboard() } }
+    }
+
     private func syncClipboard() {
         if video.input != model.settings.session.input { updateInput(model.settings.session.input) }
         guard model.settings.session.input.clipboardSync, window?.isKeyWindow == true, let session else { return }
@@ -573,7 +583,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Window
 
-    func windowDidResignKey(_ n: Notification) { video.releaseAll() }
+    func windowDidResignKey(_ n: Notification) { video.releaseAll(); clipboardTimer?.invalidate(); clipboardTimer = nil }
     // A floating window cannot enter full screen: "always on top" pauses while full screen
     func windowWillEnterFullScreen(_ n: Notification) { transitioning = true; window?.level = .normal }
     func windowWillExitFullScreen(_ n: Notification) { transitioning = true }

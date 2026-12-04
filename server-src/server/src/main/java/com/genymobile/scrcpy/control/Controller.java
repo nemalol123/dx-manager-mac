@@ -12,6 +12,7 @@ import com.genymobile.scrcpy.model.Position;
 import com.genymobile.scrcpy.model.Size;
 import com.genymobile.scrcpy.util.Ln;
 import com.genymobile.scrcpy.util.LogUtils;
+import com.genymobile.scrcpy.util.PhoneState;
 import com.genymobile.scrcpy.video.CameraCapture;
 import com.genymobile.scrcpy.video.CaptureControl;
 import com.genymobile.scrcpy.video.NewDisplayCapture;
@@ -109,6 +110,9 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
     private final PointersState pointersState = new PointersState();
     private final MotionEvent.PointerProperties[] pointerProperties = new MotionEvent.PointerProperties[PointersState.MAX_POINTERS];
     private final MotionEvent.PointerCoords[] pointerCoords = new MotionEvent.PointerCoords[PointersState.MAX_POINTERS];
+    // DX Manager: single pointer of the mouse, wheel and trackpad events, reused (injection runs on the control thread only)
+    private final MotionEvent.PointerProperties[] singleProps = {new MotionEvent.PointerProperties()};
+    private final MotionEvent.PointerCoords[] singleCoords = {new MotionEvent.PointerCoords()};
 
     private boolean keepDisplayPowerOff;
 
@@ -319,29 +323,55 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
     private Thread phoneStatusThread;
     private boolean phoneStatusEnabled;
 
+    private static final long PHONE_STATUS_REFRESH_MS = 10_000;
+    private final Object phoneStatusLock = new Object();
+    private int phoneStatusLast = -1;
+    private long phoneStatusSentAt;
+    private PhoneState.Listener phoneStatusListener;
+
+    /** Send the status if it changed or was last sent more than 10 s ago (called by the poller and by the refresh thread). */
+    private void sendPhoneStatus(boolean interactive, boolean locked, boolean onlyIfStale) {
+        int status = (interactive ? 1 : 0) | (locked ? 2 : 0);
+        long now = SystemClock.uptimeMillis();
+        synchronized (phoneStatusLock) {
+            boolean stale = phoneStatusLast == -1 || now - phoneStatusSentAt > PHONE_STATUS_REFRESH_MS;
+            if (onlyIfStale ? !stale : status == phoneStatusLast && !stale) {
+                return;
+            }
+            phoneStatusLast = status;
+            phoneStatusSentAt = now;
+            // Inside the lock (send only queues): an older status can never be sent after a newer one
+            sender.send(DeviceMessage.createDxmPhoneStatus(interactive, locked));
+        }
+    }
+
     /**
      * DX Manager: the client learns that the phone woke up, slept or got locked from here, as it happens, instead of running four
-     * "dumpsys" commands every 1.5 s. Two cheap binder calls every 400 ms; a message only on change (and every 10 s).
+     * "dumpsys" commands every 1.5 s. The shared {@link PhoneState} poller notifies the changes; this thread only repeats the status every
+     * 10 s.
      */
     private void startPhoneStatusThread() {
+        PhoneState.acquire();
+        phoneStatusListener = (screenOn, locked) -> sendPhoneStatus(screenOn, locked, false);
+        PhoneState.addListener(phoneStatusListener);
         phoneStatusThread = new Thread(() -> {
-            int last = -1;
-            long lastSent = 0;
             try {
+                PhoneState.awaitSample(0, 1000);
                 while (!Thread.currentThread().isInterrupted()) {
-                    boolean interactive = Device.isScreenOn(0);
-                    boolean locked = com.genymobile.scrcpy.video.AutoSwitcher.isDeviceLocked();
-                    int status = (interactive ? 1 : 0) | (locked ? 2 : 0);
-                    long now = SystemClock.uptimeMillis();
-                    if (status != last || now - lastSent > 10_000) {
-                        sender.send(DeviceMessage.createDxmPhoneStatus(interactive, locked));
-                        last = status;
-                        lastSent = now;
+                    int snap = PhoneState.snapshot();
+                    sendPhoneStatus((snap & 1) != 0, (snap & 2) != 0, true);
+                    long sentAt;
+                    synchronized (phoneStatusLock) {
+                        sentAt = phoneStatusSentAt;
                     }
-                    Thread.sleep(400);
+                    long wait = sentAt + PHONE_STATUS_REFRESH_MS + 1 - SystemClock.uptimeMillis();
+                    Thread.sleep(Math.max(wait, 100));
                 }
             } catch (InterruptedException e) {
                 // stopped
+            } finally {
+                PhoneState.removeListener(phoneStatusListener);
+                PhoneState.release();
             }
         }, "dxm-phone-status");
         phoneStatusThread.setDaemon(true);
@@ -697,7 +727,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                     // First button pressed: ACTION_DOWN
                     MotionEvent downEvent = MotionEvent.obtain(lastTouchDown, now, MotionEvent.ACTION_DOWN, pointerCount, pointerProperties,
                             pointerCoords, 0, buttons, 1f, 1f, DEFAULT_DEVICE_ID, 0, source, 0);
-                    if (!Device.injectEvent(downEvent, targetDisplayId, Device.INJECT_MODE_ASYNC)) {
+                    if (!injectAndRecycle(downEvent, targetDisplayId)) {
                         return false;
                     }
                 }
@@ -706,13 +736,10 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                 MotionEvent pressEvent = MotionEvent.obtain(lastTouchDown, now, MotionEvent.ACTION_BUTTON_PRESS, pointerCount, pointerProperties,
                         pointerCoords, 0, buttons, 1f, 1f, DEFAULT_DEVICE_ID, 0, source, 0);
                 if (!InputManager.setActionButton(pressEvent, actionButton)) {
+                    pressEvent.recycle();
                     return false;
                 }
-                if (!Device.injectEvent(pressEvent, targetDisplayId, Device.INJECT_MODE_ASYNC)) {
-                    return false;
-                }
-
-                return true;
+                return injectAndRecycle(pressEvent, targetDisplayId);
             }
 
             if (action == MotionEvent.ACTION_UP) {
@@ -720,9 +747,10 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                 MotionEvent releaseEvent = MotionEvent.obtain(lastTouchDown, now, MotionEvent.ACTION_BUTTON_RELEASE, pointerCount, pointerProperties,
                         pointerCoords, 0, buttons, 1f, 1f, DEFAULT_DEVICE_ID, 0, source, 0);
                 if (!InputManager.setActionButton(releaseEvent, actionButton)) {
+                    releaseEvent.recycle();
                     return false;
                 }
-                if (!Device.injectEvent(releaseEvent, targetDisplayId, Device.INJECT_MODE_ASYNC)) {
+                if (!injectAndRecycle(releaseEvent, targetDisplayId)) {
                     return false;
                 }
 
@@ -730,7 +758,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
                     // Last button released: ACTION_UP
                     MotionEvent upEvent = MotionEvent.obtain(lastTouchDown, now, MotionEvent.ACTION_UP, pointerCount, pointerProperties,
                             pointerCoords, 0, buttons, 1f, 1f, DEFAULT_DEVICE_ID, 0, source, 0);
-                    if (!Device.injectEvent(upEvent, targetDisplayId, Device.INJECT_MODE_ASYNC)) {
+                    if (!injectAndRecycle(upEvent, targetDisplayId)) {
                         return false;
                     }
                 }
@@ -741,7 +769,29 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
 
         MotionEvent event = MotionEvent.obtain(lastTouchDown, now, action, pointerCount, pointerProperties, pointerCoords, 0, buttons, 1f, 1f,
                 DEFAULT_DEVICE_ID, 0, source, 0);
-        return Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+        return injectAndRecycle(event, targetDisplayId);
+    }
+
+    /** The event is parcelled to the system during the binder call and not kept: give it back to the MotionEvent pool. */
+    private static boolean injectAndRecycle(MotionEvent event, int targetDisplayId) {
+        try {
+            return Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+        } finally {
+            event.recycle();
+        }
+    }
+
+    /** The reused single pointer, reset like a new one. */
+    private MotionEvent.PointerCoords singlePointer(int toolType, float x, float y) {
+        MotionEvent.PointerProperties props = singleProps[0];
+        props.clear();
+        props.id = 0;
+        props.toolType = toolType;
+        MotionEvent.PointerCoords coords = singleCoords[0];
+        coords.clear();
+        coords.x = x;
+        coords.y = y;
+        return coords;
     }
 
     /**
@@ -780,21 +830,17 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
 
     private boolean injectMouseEvent(int action, long now, Point point, int actionButton, int buttons, int targetDisplayId,
             int metaState) {
-        MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
-        props.id = 0;
-        props.toolType = MotionEvent.TOOL_TYPE_MOUSE;
-        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
-        coords.x = point.getX();
-        coords.y = point.getY();
+        MotionEvent.PointerCoords coords = singlePointer(MotionEvent.TOOL_TYPE_MOUSE, point.getX(), point.getY());
         coords.pressure = buttons != 0 ? 1f : 0f;
         coords.size = buttons != 0 ? 1f : 0f;
         boolean hover = buttons == 0 && action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_BUTTON_RELEASE;
-        MotionEvent event = MotionEvent.obtain(hover ? now : lastMouseDown, now, action, 1, new MotionEvent.PointerProperties[] {props},
-                new MotionEvent.PointerCoords[] {coords}, metaState, buttons, 1f, 1f, DEFAULT_DEVICE_ID, 0, InputDevice.SOURCE_MOUSE, 0);
+        MotionEvent event = MotionEvent.obtain(hover ? now : lastMouseDown, now, action, 1, singleProps, singleCoords, metaState, buttons, 1f,
+                1f, DEFAULT_DEVICE_ID, 0, InputDevice.SOURCE_MOUSE, 0);
         if (actionButton != 0 && !InputManager.setActionButton(event, actionButton)) {
+            event.recycle();
             return false;
         }
-        return Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+        return injectAndRecycle(event, targetDisplayId);
     }
 
     private long touchpadDown;
@@ -812,19 +858,13 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         if (action == MotionEvent.ACTION_DOWN) {
             touchpadDown = now;
         }
-        MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
-        props.id = 0;
-        props.toolType = MotionEvent.TOOL_TYPE_FINGER;
-        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
-        coords.x = pair.first.getX();
-        coords.y = pair.first.getY();
+        MotionEvent.PointerCoords coords = singlePointer(MotionEvent.TOOL_TYPE_FINGER, pair.first.getX(), pair.first.getY());
         coords.pressure = 1f;
         coords.setAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE, -dx);
         coords.setAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE, -dy);
-        MotionEvent event = MotionEvent.obtain(touchpadDown, now, action, 1, new MotionEvent.PointerProperties[] {props},
-                new MotionEvent.PointerCoords[] {coords}, 0, 0, 1f, 1f, DEFAULT_DEVICE_ID, 0, InputDevice.SOURCE_MOUSE, pair.second, 0,
-                MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE);
-        return Device.injectEvent(event, pair.second, Device.INJECT_MODE_ASYNC);
+        MotionEvent event = MotionEvent.obtain(touchpadDown, now, action, 1, singleProps, singleCoords, 0, 0, 1f, 1f, DEFAULT_DEVICE_ID, 0,
+                InputDevice.SOURCE_MOUSE, pair.second, 0, MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE);
+        return injectAndRecycle(event, pair.second);
     }
 
     private boolean injectMouseScroll(Position position, float hScroll, float vScroll, int buttons, int metaState) {
@@ -833,17 +873,12 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
             return false;
         }
         long now = SystemClock.uptimeMillis();
-        MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
-        props.id = 0;
-        props.toolType = MotionEvent.TOOL_TYPE_MOUSE;
-        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
-        coords.x = pair.first.getX();
-        coords.y = pair.first.getY();
+        MotionEvent.PointerCoords coords = singlePointer(MotionEvent.TOOL_TYPE_MOUSE, pair.first.getX(), pair.first.getY());
         coords.setAxisValue(MotionEvent.AXIS_HSCROLL, hScroll);
         coords.setAxisValue(MotionEvent.AXIS_VSCROLL, vScroll);
-        MotionEvent event = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1, new MotionEvent.PointerProperties[] {props},
-                new MotionEvent.PointerCoords[] {coords}, metaState, buttons, 1f, 1f, DEFAULT_DEVICE_ID, 0, InputDevice.SOURCE_MOUSE, 0);
-        return Device.injectEvent(event, pair.second, Device.INJECT_MODE_ASYNC);
+        MotionEvent event = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1, singleProps, singleCoords, metaState, buttons, 1f, 1f,
+                DEFAULT_DEVICE_ID, 0, InputDevice.SOURCE_MOUSE, 0);
+        return injectAndRecycle(event, pair.second);
     }
 
     private boolean injectScroll(Position position, float hScroll, float vScroll, int buttons) {
@@ -868,7 +903,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
 
         MotionEvent event = MotionEvent.obtain(lastTouchDown, now, MotionEvent.ACTION_SCROLL, 1, pointerProperties, pointerCoords, 0, buttons, 1f, 1f,
                 DEFAULT_DEVICE_ID, 0, InputDevice.SOURCE_MOUSE, 0);
-        return Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+        return injectAndRecycle(event, targetDisplayId);
     }
 
     /**

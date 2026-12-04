@@ -72,6 +72,8 @@ final class AppModel: ObservableObject {
         try? store.save(settings)
         if old.theme != settings.theme { applyTheme() }
         if old.session != settings.session { session?.apply(settings.session); notes = session?.notes ?? [] }
+        // Applied at once, also while the DeX window is not the key window (its clipboard timer is paused then)
+        if old.session.input != settings.session.input { window?.updateInput(settings.session.input) }
         if old.alwaysOnTop != settings.alwaysOnTop { window?.setAlwaysOnTop(settings.alwaysOnTop) }
         if old.showHUD != settings.showHUD { window?.setHUD(settings.showHUD) }
         if old.adbPath != settings.adbPath { adb = ADBClient(adbPath: Bundled.adbPath(settings.adbPath)); deviceState = DeviceStateManager(adb: adb, journal: journal) }
@@ -307,7 +309,7 @@ final class AppModel: ObservableObject {
         guard on else { return }
         if launcherApps.isEmpty { session?.loadLauncherApps { [weak self] in self?.launcherApps = $0 } }
         refreshRunningApps()
-        runningTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshRunningApps() } }
+        runningTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.pollRunningApps() } }
     }
     /// Size of the DeX taskbar and desktop in percent (DeX reconnects to apply it).
     var interfaceScale: Binding<Int> {
@@ -320,8 +322,13 @@ final class AppModel: ObservableObject {
         let m = session?.metrics() ?? []
         if m != metrics { metrics = m }
     }
+    /// Timer tick: two shell commands on the phone, so only while the Mac-side taskbar is wanted and the DeX window can be seen.
+    private func pollRunningApps() {
+        guard phoneLocked, window?.isDeXVisible == true else { return }
+        refreshRunningApps()
+    }
     func refreshRunningApps() {
-        session?.runningApps { [weak self] in self?.runningApps = $0 }
+        session?.runningApps { [weak self] apps in if self?.runningApps != apps { self?.runningApps = apps } }
         // Like the DeX taskbar: out of the way while an app shows something in full screen
         if phoneLocked { session?.deXTaskbarHidden { [weak self] hidden in self?.window?.setLockedTaskbarSuppressed(hidden) } }
     }

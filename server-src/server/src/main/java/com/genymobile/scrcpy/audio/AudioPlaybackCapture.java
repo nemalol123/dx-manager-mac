@@ -12,7 +12,11 @@ import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaCodec;
+import android.os.Binder;
 import android.os.Build;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
 
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -69,12 +73,88 @@ public final class AudioPlaybackCapture implements AudioCapture {
             AudioAttributes.USAGE_UNKNOWN, AudioAttributes.USAGE_VOICE_COMMUNICATION, AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING,
     };
 
+    // DX Manager: the routing follows the tasks of the DeX display. A task stack listener triggers a refresh when they change (with a slow
+    // safety poll); without it, they are polled.
+    private static final long POLL_MS = 1500;
+    private static final long SAFETY_POLL_MS = 5000;
+    private static final long COALESCE_MS = 100;
+    private final Object taskSignal = new Object();
+    private boolean tasksChanged; // guarded by taskSignal
+    private Object taskManager;
+    private Object taskListener;
+
+    private void onTasksChanged() {
+        synchronized (taskSignal) {
+            tasksChanged = true;
+            taskSignal.notify();
+        }
+    }
+
+    /** Register an ITaskStackListener (a plain Binder: every callback is a oneway "something changed"). Returns false if unavailable. */
+    @SuppressLint("PrivateApi")
+    private boolean registerTaskStackListener() {
+        try {
+            IBinder service = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "activity_task");
+            Object atm = Class.forName("android.app.IActivityTaskManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, service);
+            Class<?> listenerClass = Class.forName("android.app.ITaskStackListener");
+            Binder binder = new Binder("android.app.ITaskStackListener") {
+                @Override
+                protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+                    if (code >= FIRST_CALL_TRANSACTION && code <= LAST_CALL_TRANSACTION) {
+                        onTasksChanged();
+                        return true;
+                    }
+                    return super.onTransact(code, data, reply, flags);
+                }
+            };
+            Object listener = Class.forName("android.app.ITaskStackListener$Stub").getMethod("asInterface", IBinder.class).invoke(null, binder);
+            atm.getClass().getMethod("registerTaskStackListener", listenerClass).invoke(atm, listener);
+            taskManager = atm;
+            taskListener = listener;
+            return true;
+        } catch (Throwable t) {
+            Ln.w("Task stack listener unavailable, polling the DeX tasks every " + POLL_MS + " ms: " + t);
+            return false;
+        }
+    }
+
+    private void unregisterTaskStackListener() {
+        if (taskListener == null) {
+            return;
+        }
+        try {
+            taskManager.getClass().getMethod("unregisterTaskStackListener", Class.forName("android.app.ITaskStackListener"))
+                    .invoke(taskManager, taskListener);
+        } catch (Throwable t) {
+            Ln.w("Could not unregister the task stack listener: " + t);
+        }
+        taskListener = null;
+    }
+
     private void followDexDisplay() {
         routing = new Thread(() -> {
             java.util.Set<Integer> current = new java.util.HashSet<>();
+            long period = registerTaskStackListener() ? SAFETY_POLL_MS : POLL_MS;
+            synchronized (taskSignal) {
+                tasksChanged = true; // first refresh right away
+            }
             try {
                 while (!Thread.currentThread().isInterrupted()) {
-                    Thread.sleep(1000);
+                    boolean signalled;
+                    synchronized (taskSignal) {
+                        if (!tasksChanged) {
+                            taskSignal.wait(period);
+                        }
+                        signalled = tasksChanged;
+                        tasksChanged = false;
+                    }
+                    if (signalled) {
+                        // Task changes come in bursts: one refresh for the burst
+                        Thread.sleep(COALESCE_MS);
+                        synchronized (taskSignal) {
+                            tasksChanged = false;
+                        }
+                    }
                     java.util.Set<Integer> uids = com.genymobile.scrcpy.video.DexDisplay.appUids();
                     if (uids == null || uids.equals(current)) {
                         continue;
@@ -95,6 +175,8 @@ public final class AudioPlaybackCapture implements AudioCapture {
                 // stopped
             } catch (Throwable t) {
                 Ln.e("Audio routing stopped", t);
+            } finally {
+                unregisterTaskStackListener();
             }
         }, "dxm-audio-routing");
         routing.setDaemon(true);

@@ -147,6 +147,10 @@ struct SettingsView: View {
             note(tr("With the window resolution, this limits the Android display itself so that nothing is scaled twice.", "В режиме «как у окна» это ограничивает сам дисплей Android, чтобы изображение не масштабировалось дважды."))
         }
         Section(tr("4. Scaling on the Mac", "4. Масштабирование на Mac")) {
+            // Its own switch, the same in every profile: changing it does not turn the profile into "Custom"
+            Toggle(tr("MetalFX upscaler", "Апскейлер MetalFX"), isOn: Binding(get: { model.settings.session.video.metalFX }, set: { model.settings.session.video.metalFX = $0 }))
+            note(tr("When the picture is enlarged (DeX renders fewer pixels than the window, e.g. a bigger taskbar), Apple MetalFX makes edges of text, video and games sharper. About 1 ms of GPU time per frame; off: the filter below is used.",
+                    "Когда картинка увеличивается (DeX рисует меньше пикселей, чем окно, например при крупной панели задач), Apple MetalFX делает края текста, видео и игр чётче. Около 1 мс работы видеокарты на кадр; если выключить, работает фильтр ниже."))
             Picker(tr("Filter", "Фильтр"), selection: bind(\.video.filter)) {
                 Text(tr("Automatic", "Автоматически")).tag(ScalingFilter.automatic); Text("Nearest").tag(ScalingFilter.nearest); Text("Bilinear").tag(ScalingFilter.bilinear)
                 Text("Bicubic").tag(ScalingFilter.bicubic); Text("Lanczos").tag(ScalingFilter.lanczos)

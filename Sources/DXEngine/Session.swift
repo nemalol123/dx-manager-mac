@@ -118,7 +118,7 @@ public final class Session {
         wantedSize = size; displaySize = size; backing = backingScale
         policy = ReconnectPolicy(maxAttempts: config.connection.maxReconnectAttempts)
         renderer = try VideoRenderer(stats: stats, vsync: config.video.vsync)
-        renderer.set(filter: config.video.filter)
+        renderer.set(filter: config.video.filter); renderer.set(metalFX: config.video.metalFX)
     }
 
     private var deviceID: String { info.hardwareSerial.isEmpty ? serial : info.hardwareSerial }
@@ -171,12 +171,12 @@ public final class Session {
         work.async { [self] in
             let old = config
             config = new
-            renderer.set(filter: new.video.filter)
+            renderer.set(filter: new.video.filter); renderer.set(metalFX: new.video.metalFX)
             DispatchQueue.main.async { self.renderer.set(vsync: new.video.vsync) }
             audio?.volume = Float(new.audio.volume)
             if old.input.mouse != new.input.mouse || old.input.keyboard != new.input.keyboard { createHID() }
             var a = old, b = new
-            a.video.filter = b.video.filter; a.video.vsync = b.video.vsync; a.audio.volume = b.audio.volume; a.input = b.input; a.connection = b.connection
+            a.video.filter = b.video.filter; a.video.metalFX = b.video.metalFX; a.video.vsync = b.video.vsync; a.audio.volume = b.audio.volume; a.input = b.input; a.connection = b.connection
             if a.profile != b.profile { a.profile = b.profile }
             if a.video.bitRate != b.video.bitRate || a.video.adaptiveBitRate != b.video.adaptiveBitRate {
                 setBitRate(b.video.bitRate)
@@ -337,26 +337,42 @@ public final class Session {
 
     private static let taskDump = "dumpsys activity activities | grep -E '^Display #|\\* Task\\{|^ *mBounds=|SECONDARY_HOME'"
 
+    /// Shell commands of the settle loop and of window fitting: a slow `dumpsys` must not block the session queue.
+    private let shellQueue = DispatchQueue(label: "session.shell", qos: .userInitiated)
+
     /// Two defects of the One UI 9 shell on a new desktop are corrected while it settles:
     /// - an implicit SECONDARY_HOME intent may open an app chooser (race in the shell): exactly that task is removed, nothing is chosen;
     /// - windows restored from a display of another size may lie outside of the screen: they are moved back.
-    private func settle(display: Int, g: Int, tries: Int) {
+    /// Quick checks until the desktop is ready, then at most `late` slower ones for windows that appear late. On the session queue.
+    /// After the desktop is ready, windows One UI opens late (a second chooser, a window off the screen) are still handled for ~3.5 s.
+    private func settle(display: Int, g: Int, tries: Int, late: Int = 6) {
         guard tries > 0, g == generation else { if g == generation { markDesktopReady() }; return }
+        var late = late
+        if desktopReady {
+            guard late > 0 else { return }
+            late -= 1
+        }
         // Quick at first: the chooser One UI opens on a new display is removed before it is seen
-        work.asyncAfter(deadline: .now() + (desktopReady ? 0.45 : 0.1)) { [self] in
+        work.asyncAfter(deadline: .now() + (desktopReady ? 0.6 : 0.1)) { [self] in
             guard g == generation else { return }
-            let tasks = AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: display)
-            var chooser = false
-            for t in tasks where t.isHomeChooser {
-                chooser = true
-                _ = try? adb.shell(serial, "am stack remove \(t.id)", timeout: 5)
-                chooserRemoved = true
-                dxlog("removed the home chooser opened by One UI")
+            let adb = self.adb, serial = self.serial
+            shellQueue.async { [self] in
+                let tasks = AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: display)
+                var chooser = false
+                for t in tasks where t.isHomeChooser {
+                    chooser = true
+                    _ = try? adb.shell(serial, "am stack remove \(t.id)", timeout: 5)
+                    dxlog("removed the home chooser opened by One UI")
+                }
+                work.async { [self] in
+                    guard g == generation else { return }
+                    if chooser { chooserRemoved = true }
+                    fit(tasks)
+                    let launcher = tasks.contains { $0.description.contains("SecondaryLauncher") }
+                    if !desktopReady, !chooser, launcher, chooserRemoved || Date().timeIntervalSince(displayCreated) > 1.6 { markDesktopReady() }
+                    settle(display: display, g: g, tries: tries - 1, late: late)
+                }
             }
-            fit(tasks)
-            let launcher = tasks.contains { $0.description.contains("SecondaryLauncher") }
-            if !desktopReady, !chooser, launcher, chooserRemoved || Date().timeIntervalSince(displayCreated) > 1.6 { markDesktopReady() }
-            settle(display: display, g: g, tries: tries - 1)
         }
     }
     private func markDesktopReady() {
@@ -367,22 +383,31 @@ public final class Session {
 
     private var fitted = Set<Int>()
 
+    /// On the session queue; the resize commands run on the shell queue.
     private func fit(_ tasks: [AndroidTask]) {
         // Once per window: a window that the system keeps outside of the screen is not fought over
+        var commands: [String] = []
         for t in tasks where t.isAppWindow && t.visible && !fitted.contains(t.id) {
             if let b = t.bounds, let f = WindowFit.fix(b, display: displaySize, bottomInset: WindowFit.taskbar(dpi: displayDPI)) {
                 fitted.insert(t.id)
-                _ = try? adb.shell(serial, "am task resize \(t.id) \(f.l) \(f.t) \(f.r) \(f.b)", timeout: 5)
+                commands.append("am task resize \(t.id) \(f.l) \(f.t) \(f.r) \(f.b)")
                 dxlog("moved a window back on the screen: \(b) → \(f) on \(displaySize.text)")
             }
         }
+        guard !commands.isEmpty else { return }
+        let adb = self.adb, serial = self.serial
+        shellQueue.async { for c in commands { _ = try? adb.shell(serial, c, timeout: 5) } }
     }
 
     /// Moves every off-screen window back, at any time.
     public func fitWindows() {
         work.async { [self] in
             guard let id = displayID else { return }
-            fit(AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: id))
+            let adb = self.adb, serial = self.serial, g = generation
+            shellQueue.async { [self] in
+                let tasks = AndroidTask.parse((try? adb.shell(serial, Self.taskDump, timeout: 6).stdout) ?? "", display: id)
+                work.async { [self] in if g == generation { fit(tasks) } }
+            }
         }
     }
 
@@ -415,7 +440,7 @@ public final class Session {
     private func startVideo(_ s: SocketStream, _ conn: ScrcpyConnection, _ g: Int) {
         let t = Thread { [weak self] in
             do {
-                let id: UInt32 = try s.read(4).readBE(0)
+                let id: UInt32 = try s.readBE()
                 guard id > 1 else { throw DXError.device(conn.lastError ?? "The phone could not start the video stream") }
                 guard let codec = VideoCodec(wireID: id), codec != .av1 else { throw DXError.unsupported("Unsupported video codec") }
                 guard let self else { return }
@@ -424,21 +449,25 @@ public final class Session {
                 d.onSample = { [weak self] in self?.recorder?.append($0) }
                 d.onNeedKeyFrame = { [weak self] in self?.requestKeyFrame() }
                 self.work.async { if g == self.generation { self.decoder = d } }
-                var config = Data(), firstFrame = true
+                var afterConfig = false, firstFrame = true
+                // Fixed-size header read into the same buffer every time; the payload goes straight into a pooled sample buffer
+                var header = Data(count: PacketHeader.length)
                 while true {
-                    switch PacketHeader.parse(try s.read(PacketHeader.length)) {
+                    try header.withUnsafeMutableBytes { try s.read(into: $0.baseAddress!, count: PacketHeader.length) }
+                    switch PacketHeader.parse(header) {
                     case .session(let size, _):
                         self.stats.stream(size: size, codec: codec.title)
                     case let .packet(size, pts, isConfig, key):
                         guard size > 0, size < 64 << 20 else { throw DXError.protocolError("packet size \(size)") }
-                        let sent: Int64? = conn.command.extensions ? try s.read(8).readBE(0) : nil
-                        let data = try s.read(size)
+                        let sent: Int64? = conn.command.extensions ? try s.readBE() : nil
+                        if isConfig { d.configure(try s.read(size)); afterConfig = true; continue }
+                        guard let packet = d.packet(size: size) else { throw DXError.protocolError("cannot allocate a packet of \(size) bytes") }
+                        try s.read(into: packet.bytes, count: size)
                         let now = nowMicros()
-                        if isConfig { d.configure(data); config = data; continue }
                         self.stats.received(bytes: size + 20, at: now)
                         let timing = FrameTiming(pts: pts, encoded: sent, received: now)
-                        d.decode(config.isEmpty ? data : data, key: key || !config.isEmpty, timing: timing)
-                        config = Data()
+                        d.decode(packet, key: key || afterConfig, timing: timing)
+                        afterConfig = false
                         if firstFrame { firstFrame = false; self.firstFrame(g) }
                     }
                 }
@@ -472,9 +501,19 @@ public final class Session {
             p.volume = Float(config.audio.volume)
             audio = p
             let t = Thread { // audio errors never stop the session
-                guard let id: UInt32 = try? s.read(4).readBE(0), id > 1 else { dxlog("audio: disabled by the phone"); return }
-                while let h = try? s.read(12), case let .packet(size, _, cfg, _) = PacketHeader.parse(h), let data = try? s.read(size) {
-                    if !cfg { p.push(data) }
+                guard let id: UInt32 = try? s.readBE(), id > 1 else { dxlog("audio: disabled by the phone"); return }
+                // Header and payload buffers are reused from packet to packet
+                var header = Data(count: PacketHeader.length)
+                var payload = UnsafeMutableRawBufferPointer.allocate(byteCount: 16384, alignment: 16)
+                defer { payload.deallocate() }
+                while (try? header.withUnsafeMutableBytes { try s.read(into: $0.baseAddress!, count: PacketHeader.length) }) != nil,
+                      case let .packet(size, _, cfg, _) = PacketHeader.parse(header), size >= 0, size < 16 << 20 {
+                    if size > payload.count {
+                        payload.deallocate()
+                        payload = .allocate(byteCount: size, alignment: 16)
+                    }
+                    guard (try? s.read(into: payload.baseAddress!, count: size)) != nil else { break }
+                    if !cfg { p.push(UnsafeRawBufferPointer(rebasing: payload[..<size])) }
                 }
             }
             t.name = "audio"; t.qualityOfService = .userInteractive
@@ -533,12 +572,23 @@ public final class Session {
     }
 
     private func startTimers(_ g: Int) {
-        let q = queue
-        every(0.25) { q.push(.ping(Int64(nowMicros()))) }
+        let q = queue, stats = self.stats
+        // Clock sync: 4 pings a second while video flows, one every 2 s while the stream is idle (the offset still converges)
+        var lastPing = -Double.infinity
+        every(0.25) {
+            let now = nowMicros()
+            guard now - stats.lastReceivedDate < 2_000_000 || now - lastPing >= 2_000_000 else { return }
+            lastPing = now
+            q.push(.ping(Int64(now)))
+        }
+        var lastReceived = 0
         every(0.5) { [weak self] in
             guard let self, var c = self.abr else { return }
-            let s = self.stats.snapshot(now: nowMicros())
-            if let t = c.update(delay: s.transport, queue: s.decodeQueue, now: nowMicros() / 1e6) { self.setBitRate(t); dxlog("adaptive bit rate: \(t / 1_000_000) Mbps") }
+            // Only the controller inputs (no full snapshot), and only when frames arrived since the last tick
+            let x = stats.congestion()
+            guard x.received != lastReceived else { return }
+            lastReceived = x.received
+            if let t = c.update(delay: x.delay, queue: x.queue, now: nowMicros() / 1e6) { self.setBitRate(t); dxlog("adaptive bit rate: \(t / 1_000_000) Mbps") }
             self.abr = c
         }
         // `dumpsys` runs on its own queue: a slow phone must not delay anything else

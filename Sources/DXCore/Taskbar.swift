@@ -31,7 +31,7 @@ public struct LauncherApp: Identifiable, Equatable, Hashable {
     }
 }
 
-/// An app window on the DeX display (`am stack list`), shown on the Mac-side taskbar.
+/// An app window on the DeX display (`cmd activity stack list`), shown on the Mac-side taskbar.
 public struct RunningApp: Identifiable, Equatable {
     public var taskID: Int
     public var component: String
@@ -40,7 +40,8 @@ public struct RunningApp: Identifiable, Equatable {
     public var package: String { String(component.split(separator: "/").first ?? "") }
     public init(taskID: Int, component: String, visible: Bool) { self.taskID = taskID; self.component = component; self.visible = visible }
 
-    public static let command = "am stack list"
+    /// The native `cmd` client: same output as `am stack list` without starting a Java process on the phone.
+    public static let command = "cmd activity stack list"
 
     public static func parse(_ text: String, display: Int) -> [RunningApp] {
         var mine = false, result: [RunningApp] = [], seen = Set<String>()

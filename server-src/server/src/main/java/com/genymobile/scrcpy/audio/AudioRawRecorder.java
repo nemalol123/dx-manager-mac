@@ -19,6 +19,13 @@ public final class AudioRawRecorder implements AsyncProcessor {
 
     private Thread thread;
 
+    /**
+     * DX Manager: after this much continuous digital silence, packets stop until sound comes back (the first non-silent buffer is sent at
+     * once). Saves ~1.5 Mbit/s while nothing plays; the client treats the gap as idle.
+     */
+    private static final int SILENCE_MS = 200;
+    private static final long SILENCE_BYTES = (long) AudioConfig.SAMPLE_RATE * AudioConfig.CHANNELS * AudioConfig.BYTES_PER_SAMPLE * SILENCE_MS / 1000;
+
     public AudioRawRecorder(AudioCapture capture, Streamer streamer) {
         this.capture = capture;
         this.streamer = streamer;
@@ -44,6 +51,7 @@ public final class AudioRawRecorder implements AsyncProcessor {
             }
 
             streamer.writeAudioHeader();
+            long silentBytes = 0;
             while (!Thread.currentThread().isInterrupted()) {
                 buffer.position(0);
                 int r = capture.read(buffer, bufferInfo);
@@ -51,6 +59,15 @@ public final class AudioRawRecorder implements AsyncProcessor {
                     throw new IOException("Could not read audio: " + r);
                 }
                 buffer.limit(r);
+
+                if (isSilent(buffer, r)) {
+                    silentBytes += r;
+                    if (silentBytes > SILENCE_BYTES) {
+                        continue;
+                    }
+                } else {
+                    silentBytes = 0;
+                }
 
                 streamer.writePacket(buffer, bufferInfo);
             }
@@ -62,6 +79,22 @@ public final class AudioRawRecorder implements AsyncProcessor {
         } finally {
             capture.stop();
         }
+    }
+
+    /** True if the first {@code size} bytes of the buffer are all zero (absolute reads: the position is unchanged). */
+    private static boolean isSilent(ByteBuffer buffer, int size) {
+        int i = 0;
+        for (; i + 8 <= size; i += 8) {
+            if (buffer.getLong(i) != 0) {
+                return false;
+            }
+        }
+        for (; i < size; ++i) {
+            if (buffer.get(i) != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override

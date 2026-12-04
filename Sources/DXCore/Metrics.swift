@@ -22,13 +22,21 @@ public struct ClockSync {
     public func toClient(_ device: Int64) -> Double? { offset.map { Double(device) - $0 } }
 }
 
+/// The last `capacity` values in a ring: adding is O(1); percentiles sort a copy, only when they are asked for.
 public struct RollingStat {
     private var values: [Double] = []
+    private var head = 0 // oldest value once the ring is full
     private let capacity: Int
-    public init(_ capacity: Int = 240) { self.capacity = capacity }
-    public mutating func add(_ v: Double) { values.append(v); if values.count > capacity { values.removeFirst(values.count - capacity) } }
-    public mutating func reset() { values.removeAll() }
+    public init(_ capacity: Int = 240) { self.capacity = Swift.max(1, capacity); values.reserveCapacity(self.capacity) }
+    public mutating func add(_ v: Double) {
+        if values.count < capacity { values.append(v); return }
+        values[head] = v
+        head += 1; if head == capacity { head = 0 }
+    }
+    public mutating func reset() { values.removeAll(keepingCapacity: true); head = 0 }
     public var count: Int { values.count }
+    /// Oldest first.
+    public var ordered: [Double] { head == 0 ? values : Array(values[head...] + values[..<head]) }
     public var mean: Double? { values.isEmpty ? nil : values.reduce(0, +) / Double(values.count) }
     public func percentile(_ p: Double) -> Double? {
         guard !values.isEmpty else { return nil }
@@ -38,6 +46,43 @@ public struct RollingStat {
     public var median: Double? { percentile(0.5) }
     public var p95: Double? { percentile(0.95) }
     public var max: Double? { values.max() }
+}
+
+/// Dated values (µs) over a sliding time window, in a growable ring; dates are expected in non-decreasing order.
+public struct SlidingWindow {
+    private var dates: [Double]
+    private var values: [Int]
+    private var head = 0
+    public private(set) var count = 0
+    /// Sum of the values in the window.
+    public private(set) var sum = 0
+    public let span: Double
+    public init(span: Double = 1_000_000, capacity: Int = 256) {
+        self.span = span
+        dates = [Double](repeating: 0, count: Swift.max(2, capacity)); values = [Int](repeating: 0, count: Swift.max(2, capacity))
+    }
+    public mutating func add(_ value: Int = 1, at date: Double) {
+        evict(now: date)
+        if count == dates.count { grow() }
+        var i = head + count; if i >= dates.count { i -= dates.count }
+        dates[i] = date; values[i] = value
+        count += 1; sum += value
+    }
+    /// Drops the values older than `span` before `now`.
+    public mutating func evict(now: Double) {
+        while count > 0 && now - dates[head] > span {
+            sum -= values[head]
+            head += 1; if head == dates.count { head = 0 }
+            count -= 1
+        }
+    }
+    public mutating func reset() { head = 0; count = 0; sum = 0 }
+    private mutating func grow() {
+        let n = dates.count
+        var d = [Double](repeating: 0, count: n * 2), v = [Int](repeating: 0, count: n * 2)
+        for k in 0..<count { let i = (head + k) % n; d[k] = dates[i]; v[k] = values[i] }
+        dates = d; values = v; head = 0
+    }
 }
 
 public enum MetricKind: String, Codable { case measured, estimated, unavailable }
@@ -81,8 +126,9 @@ public final class SessionStats {
     private let lock = NSLock()
     private var s = Snapshot()
     private var encode = RollingStat(), transport = RollingStat(), decode = RollingStat(), present = RollingStat(), total = RollingStat()
-    private var window: [(date: Double, bytes: Int)] = []
-    private var presentedDates: [Double] = []
+    private var window = SlidingWindow()         // received bytes over the last second
+    private var presentedDates = SlidingWindow() // presented frames over the last second
+    private var lastReceived = -Double.infinity
     public private(set) var clock = ClockSync()
     private var log: [FrameTiming] = []
     public var keepLog = false
@@ -96,7 +142,7 @@ public final class SessionStats {
     public func received(bytes: Int, at date: Double) {
         sync {
             s.received += 1; s.bytes += bytes; s.decodeQueue += 1
-            window.append((date, bytes)); window.removeAll { date - $0.date > 1_000_000 }
+            window.add(bytes, at: date); lastReceived = date
         }
     }
     public func decodedFrame() { sync { s.decoded += 1; s.decodeQueue = max(0, s.decodeQueue - 1) } }
@@ -108,7 +154,7 @@ public final class SessionStats {
     public func presented(_ t: FrameTiming) {
         sync {
             s.presented += 1
-            presentedDates.append(t.presented); presentedDates.removeAll { t.presented - $0 > 1_000_000 }
+            presentedDates.add(at: t.presented)
             decode.add((t.decoded - t.received) / 1000)
             present.add((t.presented - t.decoded) / 1000)
             if let e = t.encoded {
@@ -124,14 +170,19 @@ public final class SessionStats {
 
     /// One-way delay from encoder output to reception; the congestion signal.
     public var transportDelay: Double? { sync { transport.median } }
+    /// Inputs of the bit rate controller without a full snapshot (one sort instead of nine).
+    /// `received`: frames received so far, to tell whether any arrived since the previous call.
+    public func congestion() -> (delay: Double?, queue: Int, received: Int) { sync { (transport.median, s.decodeQueue, s.received) } }
+    /// Client date (µs) of the last video packet received, -∞ before the first one.
+    public var lastReceivedDate: Double { sync { lastReceived } }
 
     public func snapshot(now: Double) -> Snapshot {
         sync {
             var r = s
-            window.removeAll { now - $0.date > 1_000_000 }
-            presentedDates.removeAll { now - $0 > 1_000_000 }
+            window.evict(now: now)
+            presentedDates.evict(now: now)
             r.fps = Double(presentedDates.count)
-            r.bitRate = Double(window.reduce(0) { $0 + $1.bytes }) * 8
+            r.bitRate = Double(window.sum) * 8
             r.encode = encode.median; r.encodeP95 = encode.p95; r.transport = transport.median; r.transportP95 = transport.p95
             r.decode = decode.median; r.decodeP95 = decode.p95; r.present = present.median
             r.total = total.median; r.totalP95 = total.p95

@@ -1,12 +1,7 @@
 package com.genymobile.scrcpy.video;
 
-import com.genymobile.scrcpy.device.Device;
 import com.genymobile.scrcpy.util.Ln;
-
-import android.os.IBinder;
-import android.os.IInterface;
-
-import java.lang.reflect.Method;
+import com.genymobile.scrcpy.util.PhoneState;
 
 /**
  * DX Manager: full DeX (desktop display, shares the power state of the phone) while the phone is awake and unlocked, the virtual device
@@ -32,45 +27,26 @@ public final class AutoSwitcher {
         this.capture = capture;
     }
 
-    private static Object trust;
-    private static Method isDeviceLocked;
-
-    /** True while the phone is in use: awake and unlocked. */
+    /** True while the phone is in use: awake and unlocked (shared poller, or read now if it is not running). */
     public static boolean phoneInUse() {
-        if (!Device.isScreenOn(0)) {
-            return false;
-        }
-        return !isDeviceLocked();
-    }
-
-    /** ITrustManager directly: KeyguardManager cannot be instantiated in this process on Android 17. */
-    public static synchronized boolean isDeviceLocked() {
-        try {
-            if (isDeviceLocked == null) {
-                IBinder binder = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "trust");
-                trust = Class.forName("android.app.trust.ITrustManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, binder);
-                for (Method m : trust.getClass().getMethods()) {
-                    if (m.getName().equals("isDeviceLocked")) {
-                        isDeviceLocked = m;
-                    }
-                }
-            }
-            Object r = isDeviceLocked.getParameterTypes().length == 2 ? isDeviceLocked.invoke(trust, 0, 0) : isDeviceLocked.invoke(trust, 0);
-            return (Boolean) r;
-        } catch (Throwable t) {
-            // When in doubt, consider the phone locked: DeX then stays on the independent display
-            Ln.w("Could not read the lock state: " + t);
-            return true;
-        }
+        return PhoneState.phoneInUse();
     }
 
     public void start() {
+        PhoneState.acquire();
         thread = new Thread(() -> {
             int agree = 0;
+            long seq = PhoneState.sampleSeq();
             try {
                 while (!Thread.currentThread().isInterrupted()) {
-                    Thread.sleep(PERIOD_MS);
-                    boolean inUse = phoneInUse();
+                    // One decision per sample of the shared poller (every 150 ms)
+                    long next = PhoneState.awaitSample(seq, 4 * PERIOD_MS);
+                    if (next == seq && PhoneState.isPolled()) {
+                        // Timed out: the same sample must not count twice towards the agreement
+                        continue;
+                    }
+                    seq = next;
+                    boolean inUse = PhoneState.phoneInUse();
                     lastInUse = inUse;
                     boolean wantVdm = !inUse;
                     if (wantVdm == capture.isUsingVdm() || capture.isSwitching()) {
@@ -86,6 +62,8 @@ public final class AutoSwitcher {
                 // stopped
             } catch (Throwable t) {
                 Ln.e("Automatic display switching stopped", t);
+            } finally {
+                PhoneState.release();
             }
         }, "dxm-auto-switch");
         thread.setDaemon(true);

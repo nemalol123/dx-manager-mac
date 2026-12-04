@@ -3,8 +3,8 @@ package com.genymobile.scrcpy.control;
 import com.genymobile.scrcpy.CleanUp;
 import com.genymobile.scrcpy.device.Device;
 import com.genymobile.scrcpy.util.Ln;
+import com.genymobile.scrcpy.util.PhoneState;
 import com.genymobile.scrcpy.util.Settings;
-import com.genymobile.scrcpy.video.AutoSwitcher;
 
 import android.os.SystemClock;
 import android.view.KeyEvent;
@@ -67,7 +67,20 @@ public final class PhoneScreenGuard {
         setPanel(on);
     }
 
-    private static long screenTimeout() {
+    private static final long TIMEOUT_CACHE_MS = 30_000;
+    private long cachedTimeout;
+    private long timeoutReadAt;
+
+    /** The phone's screen timeout, re-read at most every 30 s (each read creates a settings provider). Guard thread only. */
+    private long screenTimeout(long now) {
+        if (timeoutReadAt == 0 || now - timeoutReadAt >= TIMEOUT_CACHE_MS) {
+            cachedTimeout = readScreenTimeout();
+            timeoutReadAt = now;
+        }
+        return cachedTimeout;
+    }
+
+    private static long readScreenTimeout() {
         try {
             String v = Settings.getValue(Settings.TABLE_SYSTEM, "screen_off_timeout");
             long t = Long.parseLong(v.trim());
@@ -161,6 +174,7 @@ public final class PhoneScreenGuard {
         inputThread.setDaemon(true);
         inputThread.start();
 
+        PhoneState.acquire();
         thread = new Thread(() -> {
             try {
                 if (startHidden) {
@@ -168,16 +182,21 @@ public final class PhoneScreenGuard {
                 }
                 long seenInput = lastPhoneInput;
                 boolean blankWhenAwake = false;
+                long seq = PhoneState.sampleSeq();
                 while (!Thread.currentThread().isInterrupted()) {
-                    Thread.sleep(PERIOD_MS);
+                    // Tick on each sample of the shared poller (every 150 ms): the power button is seen within one period
+                    seq = PhoneState.awaitSample(seq, 2 * PERIOD_MS);
                     long now = SystemClock.uptimeMillis();
-                    if (!Device.isScreenOn(0)) {
+                    if (!PhoneState.isScreenOn()) {
                         // Power button (or proximity): keep DeX alive, the phone wakes up at once
                         boolean show = panelHidden;
                         Device.pressReleaseKeycode(KeyEvent.KEYCODE_WAKEUP, 0, Device.INJECT_MODE_ASYNC);
                         lastPhoneInput = now;
                         blankWhenAwake = !show;
                         Thread.sleep(250);
+                        // Do not act on a sample taken before the wake-up: read the state again now
+                        PhoneState.refresh();
+                        seq = PhoneState.sampleSeq();
                         if (show) {
                             // Waking up does not undo the panel power mode set by us: switch it on explicitly
                             setPanel(true);
@@ -200,8 +219,8 @@ public final class PhoneScreenGuard {
                             setPanel(true);
                         }
                     } else if (idleOff) {
-                        boolean locked = !AutoSwitcher.phoneInUse();
-                        long timeout = locked ? LOCKED_TIMEOUT_MS : screenTimeout();
+                        boolean locked = !PhoneState.phoneInUse();
+                        long timeout = locked ? LOCKED_TIMEOUT_MS : screenTimeout(now);
                         if (now - input > timeout) {
                             setPanel(false);
                         }
@@ -212,6 +231,8 @@ public final class PhoneScreenGuard {
                 // stopped
             } catch (Throwable t) {
                 Ln.e("Phone screen guard stopped", t);
+            } finally {
+                PhoneState.release();
             }
         }, "dxm-screen-guard");
         thread.setDaemon(true);

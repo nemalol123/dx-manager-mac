@@ -87,9 +87,22 @@ public final class SocketStream {
 
     public func read(_ count: Int) throws -> Data {
         guard count > 0 else { return Data() }
-        var data = Data(count: count)
-        try data.withUnsafeMutableBytes { try read(into: $0.baseAddress!, count: count) }
-        return data
+        // Small reads stay inline in `Data`; larger ones are read into uninitialized memory (no zero fill) that the `Data` then owns
+        if count <= 64 {
+            var data = Data(count: count)
+            try data.withUnsafeMutableBytes { try read(into: $0.baseAddress!, count: count) }
+            return data
+        }
+        guard let p = malloc(count) else { throw DXError.protocolError("cannot allocate \(count) bytes") }
+        do { try read(into: p, count: count) } catch { free(p); throw error }
+        return Data(bytesNoCopy: p, count: count, deallocator: .free)
+    }
+
+    /// Reads a big-endian integer without any allocation.
+    public func readBE<T: FixedWidthInteger>(_: T.Type = T.self) throws -> T {
+        var v = T.zero
+        try withUnsafeMutableBytes(of: &v) { try read(into: $0.baseAddress!, count: MemoryLayout<T>.size) }
+        return T(bigEndian: v)
     }
 
     /// Reads whatever is available (at most `max` bytes). Returns nil on EOF.

@@ -117,7 +117,18 @@ public struct VideoConfig: Codable, Equatable {
     public var operatingRate = 0
     public var vsync = false
     public var filter: ScalingFilter = .automatic
+    /// Apple MetalFX spatial upscaler when the picture is enlarged (sharper edges than the filters, ~1 ms on the GPU). On in every profile.
+    public var metalFX = true
     public init() {}
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self), d = VideoConfig()
+        func v<T: Decodable>(_ k: CodingKeys, _ f: T) -> T { ((try? c.decodeIfPresent(T.self, forKey: k)) ?? nil) ?? f }
+        codec = v(.codec, d.codec); encoder = (try? c.decodeIfPresent(String.self, forKey: .encoder)) ?? nil
+        bitRate = v(.bitRate, d.bitRate); adaptiveBitRate = v(.adaptiveBitRate, d.adaptiveBitRate); bitRateMode = v(.bitRateMode, d.bitRateMode)
+        maxFPS = v(.maxFPS, d.maxFPS); maxStreamSide = v(.maxStreamSide, d.maxStreamSide); keyFrameInterval = v(.keyFrameInterval, d.keyFrameInterval)
+        tenBit = v(.tenBit, d.tenBit); lowLatencyEncoder = v(.lowLatencyEncoder, d.lowLatencyEncoder); operatingRate = v(.operatingRate, d.operatingRate)
+        vsync = v(.vsync, d.vsync); filter = v(.filter, d.filter); metalFX = v(.metalFX, d.metalFX)
+    }
 }
 
 public struct DisplayConfig: Codable, Equatable {

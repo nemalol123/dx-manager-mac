@@ -571,6 +571,10 @@ final class TaskbarTests: XCTestCase {
         XCTAssertEqual(DisplayMath.displaySize(backing: PixelSize(3024, 1898), retina: true, scale: 2, maxSide: 0, shellScale: 125), PixelSize(2418, 1518))
         XCTAssertEqual(DisplayMath.displaySize(backing: PixelSize(3024, 1898), retina: true, scale: 2, maxSide: 0, shellScale: 200), PixelSize(1512, 948))
         XCTAssertEqual(DisplayMath.displaySize(backing: PixelSize(3024, 1898), retina: false, scale: 2, maxSide: 0, shellScale: 150), PixelSize(1512, 948))
+        let video = try! JSONDecoder().decode(VideoConfig.self, from: Data(#"{"bitRate":150000000,"filter":"lanczos","tenBit":true}"#.utf8))
+        XCTAssertTrue(video.metalFX, "on by default, also for settings saved before the switch existed")
+        XCTAssertEqual(video.bitRate, 150_000_000); XCTAssertEqual(video.filter, .lanczos); XCTAssertTrue(video.tenBit)
+        for p in PerformanceProfile.allCases { XCTAssertTrue(SessionConfig().applyingProfile(p).video.metalFX, "\(p)") }
         let old = try! JSONDecoder().decode(DisplayConfig.self, from: Data(#"{"dpi":176,"mode":"desktop"}"#.utf8))
         XCTAssertEqual(old.dpi, 176); XCTAssertEqual(old.shellScale, 100)
     }

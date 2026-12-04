@@ -16,3 +16,10 @@ https://github.com/Genymobile/scrcpy. The version string is unchanged so that a 
 - Control message 107: two-finger trackpad scrolling, injected like a real Android 14+ touchpad gesture (SOURCE_MOUSE, TOOL_TYPE_FINGER, CLASSIFICATION_TWO_FINGER_SWIPE, AXIS_GESTURE_SCROLL_X/Y_DISTANCE) so apps scroll it natively and fling it themselves.
 - `dxm_own_power_group`: leaves out `VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP`. **No effect on One UI 9**: the firmware still puts the display in group 0.
 - `util/InputPorts`: removes input port associations (`scrcpy:PID` → DX Manager display) left by a killed server; run at start and by the clean-up helper.
+- `util/PhoneState`: one shared poller for `isScreenOn(0)` (150 ms) and `ITrustManager.isDeviceLocked` (400 ms, or at once when the screen
+  state changes) used by the auto switch, device message 101 (sent on change through a listener, repeated every 10 s) and the screen guard
+  (ticks on each sample; caches `screen_off_timeout` for 30 s).
+- Raw audio: after 200 ms of continuous all-zero PCM no packet is sent until sound returns (packet format unchanged; the gap means idle).
+- Input injection reuses the pointer arrays of mouse, wheel and trackpad events and recycles every injected `MotionEvent`.
+- Per-app audio routing refreshes on `ITaskStackListener` callbacks (plain Binder, no AIDL stub) with a 5 s safety poll; 1.5 s poll if
+  the listener cannot be registered.
