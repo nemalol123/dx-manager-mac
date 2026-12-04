@@ -7,6 +7,7 @@ import DXCore
 struct LockedTaskbarView: View {
     @ObservedObject var model: AppModel
     @State private var showApps = false
+    @State private var showRecents = false
 
     var body: some View {
         GeometryReader { g in
@@ -14,8 +15,17 @@ struct LockedTaskbarView: View {
             HStack(spacing: h * 0.25) {
                 HStack(spacing: h * 0.1) {
                     // Same order as the DeX taskbar: recents, home, back
-                    key("line.3.horizontal", 187, tr("Recent apps", "Недавние"), h, rotated: true)
-                    key("circle", 3, tr("Home", "Домой"), h)
+                    // Recents and Home act on the DeX display itself: their keys go to the lock screen while the phone is locked
+                    Button { showRecents.toggle() } label: {
+                        Image(systemName: "line.3.horizontal").font(.system(size: h * 0.4, weight: .semibold)).rotationEffect(.degrees(90))
+                            .frame(width: h * 0.95, height: h * 0.95).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help(tr("Recent apps", "Недавние")).accessibilityLabel(tr("Recent apps", "Недавние"))
+                    .popover(isPresented: $showRecents, arrowEdge: .top) { RecentWindows(model: model) { showRecents = false } }
+                    Button { model.showDesktop() } label: {
+                        Image(systemName: "circle").font(.system(size: h * 0.4, weight: .semibold)).frame(width: h * 0.95, height: h * 0.95).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help(tr("Home", "Домой")).accessibilityLabel(tr("Home", "Домой"))
                     key("chevron.backward", 4, tr("Back", "Назад"), h)
                 }
                 Divider().frame(height: h * 0.6)
@@ -123,5 +133,33 @@ struct ImmersiveBar: View {
         .padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial, in: Capsule())
         .onHover(perform: hover)
+    }
+}
+
+
+/// Open windows of the DeX display, minimized ones included: the recents of the Mac-side taskbar.
+private struct RecentWindows: View {
+    @ObservedObject var model: AppModel
+    let close: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if model.runningApps.isEmpty {
+                Text(tr("No open windows", "Нет открытых окон")).foregroundStyle(.secondary).padding(8)
+            } else {
+                ForEach(model.runningApps) { app in
+                    Button { model.focus(app); close() } label: {
+                        HStack(spacing: 10) {
+                            AppIcon(image: model.icon(for: app.package), size: 28)
+                            Text(model.label(for: app.package)).lineLimit(1)
+                            Spacer()
+                            if !app.visible { Text(tr("minimized", "свёрнуто")).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        .padding(.vertical, 4).padding(.horizontal, 8).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(8).frame(width: 300)
     }
 }

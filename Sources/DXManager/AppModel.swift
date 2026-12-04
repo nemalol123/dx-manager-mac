@@ -371,6 +371,8 @@ final class AppModel: ObservableObject {
         if launcherApps.isEmpty, session != nil, !launcherAppsFailed { reloadLauncherApps() }
         return package
     }
+    /// Home of the Mac-side taskbar: minimizes every window, like the DeX taskbar.
+    func showDesktop() { session?.minimizeAll { [weak self] in self?.refreshRunningApps() } }
     func pressKey(_ code: Int32) { session?.press(keycode: code); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.refreshRunningApps() } }
 
     func restorePhone() {

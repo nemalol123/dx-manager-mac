@@ -902,6 +902,18 @@ public final class Session {
         }
     }
 
+    /// Home of the DeX taskbar: every window of the desk is minimized (the HOME key goes to the lock screen while the phone is locked).
+    public func minimizeAll(done: (() -> Void)? = nil) {
+        work.async { [self] in
+            guard let id = displayID else { DispatchQueue.main.async { done?() }; return }
+            let adb = self.adb, serial = self.serial
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = try? adb.shell(serial, ImmersiveApps.desktopCommand + "minimizeAll \(id)", timeout: 6)
+                DispatchQueue.main.async { done?() }
+            }
+        }
+    }
+
     /// A key press for the DeX display (home, back, recents).
     public func press(keycode: Int32) {
         queue.push(.key(down: true, code: keycode, repeat: 0, meta: 0))
