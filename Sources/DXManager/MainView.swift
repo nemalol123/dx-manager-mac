@@ -37,7 +37,7 @@ struct MainView: View {
                     Text(tr("No phone connected", "Телефон не подключён")).font(.title3)
                     Text(tr("Connect it by USB with USB debugging enabled, or pair it over Wi-Fi.", "Подключите его по USB с включённой отладкой или выполните сопряжение по Wi-Fi."))
                         .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button(tr("Wi-Fi pairing…", "Сопряжение по Wi-Fi…")) { openWindow(id: "settings") }
+                    Button(tr("Wi-Fi pairing…", "Сопряжение по Wi-Fi…")) { model.settingsSection = "connection"; openWindow(id: "settings") }
                 }
                 .frame(maxWidth: .infinity).padding(24).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
             }

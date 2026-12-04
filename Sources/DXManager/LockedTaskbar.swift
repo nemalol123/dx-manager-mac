@@ -75,8 +75,13 @@ private struct AppGrid: View {
         let apps = model.launcherApps.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) || $0.package.localizedCaseInsensitiveContains(query) }
         VStack(spacing: 10) {
             TextField(tr("Search apps", "Поиск приложений"), text: $query).textFieldStyle(.roundedBorder)
-            if model.launcherApps.isEmpty {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+            if model.launcherApps.isEmpty && model.launcherAppsFailed {
+                VStack(spacing: 8) {
+                    Text(tr("Could not read the apps from the phone.", "Не удалось получить список приложений с телефона.")).foregroundStyle(.secondary)
+                    Button(tr("Try again", "Повторить")) { model.reloadLauncherApps() }
+                }.frame(maxWidth: .infinity, minHeight: 120)
+            } else if model.launcherApps.isEmpty {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 120).onAppear { model.reloadLauncherApps() }
             } else {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(84), spacing: 6), count: 6), spacing: 12) {

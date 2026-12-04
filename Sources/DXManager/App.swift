@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var signals: [DispatchSourceSignal] = []
 
     func applicationWillFinishLaunching(_ n: Notification) {
+        // DXM_LOG=1: the session log also goes to stderr (diagnostics from a terminal)
+        if ProcessInfo.processInfo.environment["DXM_LOG"] == "1" { LogStore.shared.onAppend = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) } }
         // One instance only: a second one would fight over the phone and overwrite the settings
         let me = ProcessInfo.processInfo.processIdentifier
         if let id = Bundle.main.bundleIdentifier,
@@ -86,7 +88,7 @@ struct AppCommands: Commands {
             Button(tr("Show App Window Header", "Показать заголовок окна приложения")) { model.exitImmersive() }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option]).disabled(model.state != .running)
             Button(tr("Close App in Front", "Закрыть приложение на переднем плане")) { model.closeFrontApp() }
-                .keyboardShortcut("w", modifiers: [.command, .option]).disabled(model.state != .running)
+                .keyboardShortcut(.delete, modifiers: [.command, .option]).disabled(model.state != .running)
             Picker(tr("Taskbar and Desktop Size", "Размер панели задач DeX"), selection: model.interfaceScale) {
                 ForEach(DisplayMath.interfaceScales, id: \.self) { Text("\($0) %").tag($0) }
             }

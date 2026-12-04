@@ -311,6 +311,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
     private let taskbar: NSHostingView<AnyView>
     private let immersiveBar = NSHostingView(rootView: AnyView(EmptyView()))
     private var immersiveQuery = Date.distantPast
+    private var pointerMonitor: Any?
     private var immersiveHide: DispatchWorkItem?
     private var monitor: Any?
     private weak var session: Session?
@@ -365,6 +366,14 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
         immersiveBar.isHidden = true; immersiveBar.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
         root.addSubview(immersiveBar, positioned: .below, relativeTo: switchView)
         video.onTopEdge = { [weak self] in self?.topEdge() }
+        // Full screen: macOS slides its title bar over the top of the picture and takes the mouse there, so the top edge is
+        // watched for the whole application, by pointer position
+        pointerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] e in
+            guard let self, let w = self.window, w.styleMask.contains(.fullScreen), w.isOnActiveSpace, NSApp.isActive else { return e }
+            let p = NSEvent.mouseLocation
+            if p.y >= w.frame.maxY - 6, p.x >= w.frame.minX, p.x <= w.frame.maxX { self.topEdge() }
+            return e
+        }
         video.onBottomEdge = { [weak self] in self?.bottomEdge() }
         w.contentView = root
         w.makeFirstResponder(video)
@@ -488,7 +497,9 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
                                                               close: { [weak self] in self?.hideImmersive(); self?.model.closeFrontApp() },
                                                               hover: { [weak self] inside in self?.keepImmersive(inside) }))
             let b = self.window?.contentView?.bounds ?? .zero, w: CGFloat = 430, h: CGFloat = 40
-            self.immersiveBar.frame = NSRect(x: (b.width - w) / 2, y: b.height - h - 8, width: w, height: h)
+            // Below the title bar macOS shows at the top in full screen
+            let top: CGFloat = self.window?.styleMask.contains(.fullScreen) == true ? 52 : 8
+            self.immersiveBar.frame = NSRect(x: (b.width - w) / 2, y: b.height - h - top, width: w, height: h)
             self.immersiveBar.isHidden = false
             self.keepImmersive(false)
         }
@@ -606,6 +617,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate {
     }
     func detachAndClose() {
         if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+        if let m = pointerMonitor { NSEvent.removeMonitor(m); pointerMonitor = nil }
         clipboardTimer?.invalidate(); clipboardTimer = nil
         video.releaseAll()
         video.session = nil

@@ -41,6 +41,10 @@ final class AppModel: ObservableObject {
     var quitting = false
     @Published var phoneLocked = false
     @Published var launcherApps: [LauncherApp] = []
+    /// The list of apps could not be read from the phone (the grid offers to try again instead of spinning)
+    @Published var launcherAppsFailed = false
+    /// Section the settings window opens on (e.g. Connection from "Wi-Fi pairing…")
+    @Published var settingsSection: String?
     @Published var runningApps: [RunningApp] = []
     private var runningTimer: Timer?
 
@@ -307,7 +311,7 @@ final class AppModel: ObservableObject {
         window?.setLockedTaskbar(on)
         runningTimer?.invalidate(); runningTimer = nil
         guard on else { return }
-        if launcherApps.isEmpty { session?.loadLauncherApps { [weak self] in self?.launcherApps = $0 } }
+        if launcherApps.isEmpty { reloadLauncherApps() }
         refreshRunningApps()
         runningTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.pollRunningApps() } }
     }
@@ -326,6 +330,16 @@ final class AppModel: ObservableObject {
     private func pollRunningApps() {
         guard phoneLocked, window?.isDeXVisible == true else { return }
         refreshRunningApps()
+    }
+    private var loadingLauncherApps = false
+    func reloadLauncherApps() {
+        guard !loadingLauncherApps, let session else { return }
+        loadingLauncherApps = true; launcherAppsFailed = false
+        session.loadLauncherApps { [weak self] apps in
+            guard let self else { return }
+            self.loadingLauncherApps = false
+            if apps.isEmpty { self.launcherAppsFailed = true } else { self.launcherApps = apps }
+        }
     }
     func refreshRunningApps() {
         session?.runningApps { [weak self] apps in if self?.runningApps != apps { self?.runningApps = apps } }
@@ -352,7 +366,9 @@ final class AppModel: ObservableObject {
     func icon(for package: String) -> NSImage? { launcherApps.first { $0.package == package }?.icon.flatMap { NSImage(data: $0) } }
     func label(for package: String) -> String {
         if let l = launcherApps.first(where: { $0.package == package })?.label { return l }
-        if launcherApps.isEmpty, session != nil { session?.loadLauncherApps { [weak self] in if self?.launcherApps.isEmpty == true { self?.launcherApps = $0 } } }
+        // A task may be named by its affinity ("com.android.settings.root"): the app whose package starts it, longest first
+        if let l = launcherApps.filter({ package.hasPrefix($0.package + ".") }).max(by: { $0.package.count < $1.package.count })?.label { return l }
+        if launcherApps.isEmpty, session != nil, !launcherAppsFailed { reloadLauncherApps() }
         return package
     }
     func pressKey(_ code: Int32) { session?.press(keycode: code); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.refreshRunningApps() } }

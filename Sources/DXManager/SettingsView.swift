@@ -43,12 +43,20 @@ struct SettingsView: View {
     @State private var customH = ""
     @State private var customMbps = ""
 
+    private func openRequestedSection() {
+        guard let name = model.settingsSection else { return }
+        if let s = Section_(rawValue: name) { section = s }
+        model.settingsSection = nil
+    }
+
     var body: some View {
         NavigationSplitView {
             List(Section_.allCases, selection: $section) { s in Label(s.title, systemImage: s.icon).tag(s) }.navigationSplitViewColumnWidth(270)
         } detail: {
             Form { content }.formStyle(.grouped).navigationTitle((section ?? .general).title)
         }
+        .onAppear(perform: openRequestedSection)
+        .onChange(of: model.settingsSection) { _ in openRequestedSection() }
     }
 
     private func bind<T>(_ k: WritableKeyPath<SessionConfig, T>) -> Binding<T> {
@@ -221,7 +229,8 @@ struct SettingsView: View {
         Section(tr("Clipboard", "Буфер обмена")) { Toggle(tr("Synchronize both ways", "Синхронизировать в обе стороны"), isOn: bind(\.input.clipboardSync)) }
         Section(tr("Shortcuts", "Сочетания")) {
             ForEach([("⌥⌘K", tr("Connect", "Подключить")), ("⌥⌘D", tr("Disconnect", "Отключить")), ("⌥⌘R", tr("Reconnect", "Переподключить")), ("⌥⌘W", "USB / Wi-Fi"), ("⌥⌘P", tr("Phone screen", "Экран телефона")),
-                     ("⌥⌘S", tr("Screenshot", "Снимок экрана")), ("⌥⌘V", tr("Record", "Запись")), ("⌥⌘T", tr("Always on top", "Поверх всех окон")), ("⌥⌘I", tr("Diagnostics", "Диагностика")), ("⌃⌘F", tr("Full screen", "Во весь экран"))], id: \.0) { LabeledContent($0.1, value: $0.0) }
+                     ("⌥⌘S", tr("Screenshot", "Снимок экрана")), ("⌥⌘V", tr("Record", "Запись")), ("⌥⌘T", tr("Always on top", "Поверх всех окон")), ("⌥⌘I", tr("Diagnostics", "Диагностика")), ("⌃⌘F", tr("Full screen", "Во весь экран")),
+                     ("⌥⌘↑", tr("Show app window header", "Показать заголовок окна приложения")), ("⌥⌘⌫", tr("Close app in front", "Закрыть приложение на переднем плане"))], id: \.0) { LabeledContent($0.1, value: $0.0) }
             note(tr("Rename any of them in System Settings → Keyboard → Keyboard Shortcuts → App Shortcuts.", "Любое сочетание можно сменить: Системные настройки → Клавиатура → Сочетания клавиш → Сочетания приложений."))
         }
     }
@@ -276,12 +285,19 @@ struct SettingsView: View {
                 "На One UI 9 дисплей, который работает, пока телефон спит, возможен только на виртуальном устройстве, а там система показывает приложения на весь экран, без окон DeX и панели задач. Для этого нужна связь (companion association) от имени adb: создаётся один раз и удаляется кнопкой «Отменить всё на телефоне». Экран телефона приложение не трогает."))
         note(tr("⚠︎ While DeX runs, whoever uses this Mac sees and controls the phone apps, even when the phone itself is locked. The phone keeps its PIN. If you press the power button, the phone wakes up on its lock screen and its screen goes dark after 10 s.",
                 "⚠︎ Пока DeX работает, тот, кто сидит за этим Mac, видит и управляет приложениями телефона, даже если сам телефон заблокирован. PIN на телефоне продолжает действовать. После нажатия кнопки питания телефон просыпается на экране блокировки, а через 10 с его экран гаснет."))
-        Toggle(tr("Keep DeX active", "Держать DeX активным"), isOn: bind(\.power.keepActive))
-        Toggle(tr("Prevent sleep during session", "Не давать телефону уснуть во время сеанса"), isOn: bind(\.power.preventSleep)).disabled(model.settings.session.power.keepActive)
+        let guardOn = model.settings.session.power.powerButtonKeepsDeX || model.settings.session.power.turnScreenOff
+        Toggle(tr("Keep DeX active", "Держать DeX активным"), isOn: bind(\.power.keepActive)).disabled(guardOn)
+        Toggle(tr("Prevent sleep during session", "Не давать телефону уснуть во время сеанса"), isOn: bind(\.power.preventSleep)).disabled(guardOn || model.settings.session.power.keepActive)
+        if guardOn {
+            note(tr("Both are always on while the power button does not stop DeX: the phone must stay awake for that. “Prevent sleep” changes a global Android setting and only applies over USB.",
+                    "Оба всегда включены, пока кнопка питания не останавливает DeX: для этого телефон должен бодрствовать. «Не давать уснуть» меняет глобальную настройку Android и работает только по USB."))
+        }
         Toggle(tr("Restore screen on disconnect", "Включать экран при отключении"), isOn: bind(\.power.restoreScreen))
         Toggle(tr("Restore previous power settings", "Восстанавливать настройки питания"), isOn: bind(\.power.restorePowerSettings))
-        note(tr("“Screen off” switches the panel off only: Android still counts the phone as awake and unlocked, and a touch on the dark screen reaches the phone. Press the power button to really turn it off and lock it: DeX pauses and resumes after you unlock, and the phone screen is then left on for you. On One UI 9 DeX cannot keep running while the phone is asleep or locked with a PIN (the firmware puts the DeX display in the power group of the phone, and Android only allows a separate one without a PIN). A helper process on the phone restores the screen even if the Mac crashes or the cable is pulled.",
-                "«Выключить экран» гасит только панель: Android считает телефон бодрствующим и разблокированным, касание тёмного экрана доходит до телефона. Чтобы выключить и заблокировать телефон по-настоящему, нажмите кнопку питания: DeX встанет на паузу и продолжится после разблокировки, а экран телефона останется включённым для вас. На One UI 9 DeX не может работать, пока телефон спит или заблокирован PIN-кодом: прошивка помещает дисплей DeX в группу питания телефона, а отдельную группу Android разрешает только без PIN. Вспомогательный процесс на телефоне вернёт экран, даже если Mac зависнет или кабель выдернут."))
+        note(tr("If DX Manager switched the phone screen off, the helper process on the phone switches it on again after DeX ends, whatever “Restore screen” says: a dark phone must never be left behind.",
+                "Если экран телефона погасил DX Manager, вспомогательный процесс на телефоне включит его после завершения DeX независимо от «Включать экран при отключении»: тёмный телефон не должен остаться брошенным."))
+        note(tr("“Screen off” switches only the panel off: Android still counts the phone as awake. With “The power button does not stop DeX”, the power button only switches the phone screen off and on, and DeX keeps running; if the phone locks, DeX keeps running when “Keep DeX running when the phone is locked” is on (the DeX taskbar is then replaced by the one of DX Manager), otherwise it pauses until you unlock. A helper process on the phone restores the screen even if the Mac crashes or the cable is pulled.",
+                "«Выключить экран» гасит только панель: Android считает телефон бодрствующим. С «Кнопка питания не останавливает DeX» кнопка питания только выключает и включает экран телефона, а DeX работает дальше; если телефон заблокировался, DeX продолжает работать при включённом «DeX работает при заблокированном телефоне» (панель задач DeX тогда заменяет панель DX Manager), иначе встаёт на паузу до разблокировки. Вспомогательный процесс на телефоне вернёт экран, даже если Mac зависнет или кабель выдернут."))
     }
 
     @ViewBuilder private var apps: some View {
@@ -292,8 +308,8 @@ struct SettingsView: View {
                     Text(a.package).lineLimit(1).truncationMode(.middle); if a.system { Text(tr("system", "система")).font(.caption).foregroundStyle(.secondary) }
                     Spacer()
                     Picker("", selection: Binding(get: { model.settings.appProfiles[a.package] ?? .standard }, set: { model.settings.appProfiles[a.package] = $0 == .standard ? nil : $0 })) {
-                        Text("Default").tag(AppProfile.standard); Text("Desktop").tag(AppProfile.desktop); Text("Tablet").tag(AppProfile.tablet); Text("Phone").tag(AppProfile.phone)
-                        Text("Force resizable ⚠︎").tag(AppProfile.forceResizable); Text("Fixed 16:9").tag(AppProfile.fixedAspect); Text("Fullscreen").tag(AppProfile.fullscreen)
+                        Text(tr("Default", "Обычный")).tag(AppProfile.standard); Text(tr("Desktop", "Компьютер")).tag(AppProfile.desktop); Text(tr("Tablet", "Планшет")).tag(AppProfile.tablet); Text(tr("Phone", "Телефон")).tag(AppProfile.phone)
+                        Text(tr("Force resizable ⚠︎", "Изменяемый размер ⚠︎")).tag(AppProfile.forceResizable); Text(tr("Fixed 16:9", "Фиксированный 16:9")).tag(AppProfile.fixedAspect); Text(tr("Fullscreen", "Во весь экран")).tag(AppProfile.fullscreen)
                     }.labelsHidden().frame(width: 160)
                     Button(tr("Open", "Открыть")) { model.launch(a) }.disabled(model.state != .running)
                 }
