@@ -499,6 +499,7 @@ public final class Session {
                     self.lastSynced = text
                     DispatchQueue.main.async { self.onClipboard?(text) }
                 case let .pong(client, device): self.stats.pong(sent: client, device: device, received: Int64(nowMicros()))
+                case let .phoneStatus(interactive, locked): self.phonePushed(interactive: interactive, locked: locked, g: g)
                 default: break
                 }
             }
@@ -545,10 +546,39 @@ public final class Session {
         let timer = DispatchSource.makeTimerSource(queue: poll)
         timer.schedule(deadline: .now() + 1.5, repeating: config.power.keepRunningWhenLocked ? 1.5 : 3)
         timer.setEventHandler { [weak self] in
-            guard let self, let out = try? self.adb.shell(self.serial, PhoneStatus.command, timeout: 8).stdout else { return }
-            let p = PhoneStatus.parse(out)
+            guard let self else { return }
+            // While the server reports wakefulness and lock itself, dumpsys only refreshes battery and temperature (every 30 s)
+            let pushed = Date().timeIntervalSince(self.lastPushedStatus) < 15
+            if pushed && Date().timeIntervalSince(self.lastFullPoll) < 30 { return }
+            guard let out = try? self.adb.shell(self.serial, PhoneStatus.command, timeout: 8).stdout else { return }
+            self.lastFullPoll = Date()
+            var p = PhoneStatus.parse(out)
             self.work.async {
                 guard g == self.generation else { return }
+                if Date().timeIntervalSince(self.lastPushedStatus) < 15 { p.wakefulness = self.phone.wakefulness; p.locked = self.phone.locked }
+                self.applyPhone(p, g: g)
+            }
+        }
+        timer.resume()
+        timers.append(timer)
+    }
+
+    private var lastPushedStatus = Date.distantPast, lastFullPoll = Date.distantPast
+    /// Wakefulness and lock pushed by the server as they change (DX Manager device message 101).
+    private func phonePushed(interactive: Bool, locked: Bool, g: Int) {
+        work.async { [self] in
+            guard g == generation else { return }
+            lastPushedStatus = Date()
+            var p = phone
+            p.wakefulness = interactive ? .awake : .asleep
+            p.locked = locked
+            guard p != phone else { return }
+            applyPhone(p, g: g)
+        }
+    }
+
+    /// On the session queue.
+    private func applyPhone(_ p: PhoneStatus, g: Int) {
                 let wasLocked = self.phone.locked == true
                 self.phone = p
                 let guarded = self.connection?.command.arguments.contains("dxm_screen_guard=true") == true
@@ -566,10 +596,6 @@ public final class Session {
                     if after == .running { self.queue.push(.resetVideo) }
                 }
                 DispatchQueue.main.async { self.onInfo?() }
-            }
-        }
-        timer.resume()
-        timers.append(timer)
     }
 
     // MARK: Automatic switching between the desktop display and the independent display

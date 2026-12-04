@@ -39,6 +39,9 @@ public class DeviceMessageWriter {
                 dos.writeShort(data.length);
                 dos.write(data);
                 break;
+            case DeviceMessage.TYPE_DXM_PHONE_STATUS:
+                dos.writeByte(msg.getId());
+                break;
             case DeviceMessage.TYPE_DXM_PONG:
                 dos.writeLong(msg.getSequence());
                 dos.writeLong(msg.getDate());

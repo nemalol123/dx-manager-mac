@@ -10,6 +10,7 @@ import android.os.SystemClock;
 import android.view.KeyEvent;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.util.HashSet;
 import java.util.Set;
@@ -101,22 +102,59 @@ public final class PhoneScreenGuard {
                 return;
             }
             Ln.i("Phone input devices: " + devices);
-            // getevent reads one device or all of them: read all, keep the lines of the phone's own devices ("/dev/input/eventN: …")
-            getevent = Runtime.getRuntime().exec(new String[]{"getevent", "-q"});
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(getevent.getInputStream()))) {
-                String line;
-                while ((line = r.readLine()) != null) {
-                    int colon = line.indexOf(':');
-                    if (colon > 0 && devices.contains(line.substring(0, colon))) {
-                        lastPhoneInput = SystemClock.uptimeMillis();
-                    }
-                }
+            // Read the devices directly (the shell user is in the "input" group): no getevent child process, which outlived
+            // the server when it was killed
+            java.util.List<Thread> readers = new java.util.ArrayList<>();
+            for (String path : devices) {
+                Thread t = new Thread(() -> readDevice(path), "dxm-input-" + path.substring(path.lastIndexOf('/') + 1));
+                t.setDaemon(true);
+                t.start();
+                readers.add(t);
             }
-            Ln.w("Phone input detection ended");
+            for (Thread t : readers) {
+                t.join();
+            }
+            if (directReadFailed && getevent == null) {
+                watchWithGetevent(devices);
+            }
         } catch (Exception e) {
             Ln.w("Phone input detection stopped: " + e.getMessage());
         }
     }
+
+    private volatile boolean directReadFailed;
+    private final java.util.List<java.io.FileInputStream> streams = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    private void readDevice(String path) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(path)) {
+            streams.add(in);
+            byte[] event = new byte[24 * 16];
+            while (in.read(event) > 0) {
+                lastPhoneInput = SystemClock.uptimeMillis();
+            }
+        } catch (java.io.IOException e) {
+            if (!stopped) {
+                Ln.w("Cannot read " + path + " directly: " + e.getMessage());
+                directReadFailed = true;
+            }
+        }
+    }
+
+    /** Fallback: getevent reads one device or all of them; keep the lines of the phone's own devices. */
+    private void watchWithGetevent(Set<String> devices) throws IOException {
+        getevent = Runtime.getRuntime().exec(new String[]{"getevent", "-q"});
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(getevent.getInputStream()))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                int colon = line.indexOf(':');
+                if (colon > 0 && devices.contains(line.substring(0, colon))) {
+                    lastPhoneInput = SystemClock.uptimeMillis();
+                }
+            }
+        }
+    }
+
+    private volatile boolean stopped;
 
     public void start() {
         Thread inputThread = new Thread(this::watchInput, "dxm-phone-input");
@@ -181,6 +219,14 @@ public final class PhoneScreenGuard {
     }
 
     public void stop() {
+        stopped = true;
+        for (java.io.FileInputStream in : streams) {
+            try {
+                in.close();
+            } catch (IOException e) {
+                // closing
+            }
+        }
         if (thread != null) {
             thread.interrupt();
         }

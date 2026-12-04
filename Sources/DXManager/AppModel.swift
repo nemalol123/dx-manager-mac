@@ -187,7 +187,7 @@ final class AppModel: ObservableObject {
             // Opens the way it was left: in full screen if the last DeX window was
             if settings.fullscreenOnConnect { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak w] in w?.enterFullScreen() } }
             _ = ProcessMetrics.cpuPercent()
-            metricTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.metrics = self?.session?.metrics() ?? [] } }
+            metricTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshMetrics() } }
             s.start()
         } catch { alert = error.localizedDescription; session = nil; window = nil }
     }
@@ -312,6 +312,13 @@ final class AppModel: ObservableObject {
     /// Size of the DeX taskbar and desktop in percent (DeX reconnects to apply it).
     var interfaceScale: Binding<Int> {
         Binding(get: { self.settings.session.display.shellScale }, set: { self.settings.session.display.shellScale = $0 })
+    }
+    /// Metrics are only computed while someone can see them (diagnostics overlay or the main window): every update re-lays out SwiftUI.
+    private func refreshMetrics() {
+        let mainVisible = NSApp.windows.contains { $0.identifier?.rawValue == "main" && $0.isVisible && $0.occlusionState.contains(.visible) }
+        guard settings.showHUD || mainVisible else { return }
+        let m = session?.metrics() ?? []
+        if m != metrics { metrics = m }
     }
     func refreshRunningApps() {
         session?.runningApps { [weak self] in self?.runningApps = $0 }

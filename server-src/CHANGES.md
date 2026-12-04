@@ -10,6 +10,9 @@ https://github.com/Genymobile/scrcpy. The version string is unchanged so that a 
 - `Streamer`: optional 8-byte send date in frame headers (`dxm_ext=true`).
 - Control messages 100–104: set bit rate, request key frame, ping, genuine mouse event, mouse wheel event with modifiers. Device message 100: pong.
 - `AppInfo` entry point (read only): launchable apps with labels and 64 px icons, for the Mac-side taskbar while the phone is locked. Icons come straight from app resources (Samsung live icons need fonts app_process lacks).
+- Device message 101: wakefulness and lock pushed when they change (two binder calls every 400 ms) instead of the client running four `dumpsys` commands every 1.5 s.
+- Per-app audio routing reads the tasks of the DeX display with `IActivityTaskManager.getAllRootTaskInfosOnDisplay` (one binder call) instead of a full `dumpsys activity activities` every second; UIDs are cached. `dumpsys` stays as a fallback.
+- The screen guard reads the phone's input devices directly (the shell user is in the `input` group) instead of a `getevent` child process, which outlived the server when it was killed.
 - Control message 107: two-finger trackpad scrolling, injected like a real Android 14+ touchpad gesture (SOURCE_MOUSE, TOOL_TYPE_FINGER, CLASSIFICATION_TWO_FINGER_SWIPE, AXIS_GESTURE_SCROLL_X/Y_DISTANCE) so apps scroll it natively and fling it themselves.
 - `dxm_own_power_group`: leaves out `VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP`. **No effect on One UI 9**: the firmware still puts the display in group 0.
 - `util/InputPorts`: removes input port associations (`scrcpy:PID` → DX Manager display) left by a killed server; run at start and by the clean-up helper.

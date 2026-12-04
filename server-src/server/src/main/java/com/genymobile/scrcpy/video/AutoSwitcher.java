@@ -44,7 +44,7 @@ public final class AutoSwitcher {
     }
 
     /** ITrustManager directly: KeyguardManager cannot be instantiated in this process on Android 17. */
-    private static synchronized boolean isDeviceLocked() {
+    public static synchronized boolean isDeviceLocked() {
         try {
             if (isDeviceLocked == null) {
                 IBinder binder = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "trust");

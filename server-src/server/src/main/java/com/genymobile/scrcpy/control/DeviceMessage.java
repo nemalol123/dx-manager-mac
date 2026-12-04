@@ -6,6 +6,7 @@ public final class DeviceMessage {
     public static final int TYPE_ACK_CLIPBOARD = 1;
     public static final int TYPE_UHID_OUTPUT = 2;
     public static final int TYPE_DXM_PONG = 100; // DX Manager extension
+    public static final int TYPE_DXM_PHONE_STATUS = 101; // DX Manager: bit 0 interactive, bit 1 locked
 
     private int type;
     private String text;
@@ -15,6 +16,13 @@ public final class DeviceMessage {
     private long date;
 
     private DeviceMessage() {
+    }
+
+    public static DeviceMessage createDxmPhoneStatus(boolean interactive, boolean locked) {
+        DeviceMessage event = new DeviceMessage();
+        event.type = TYPE_DXM_PHONE_STATUS;
+        event.id = (interactive ? 1 : 0) | (locked ? 2 : 0);
+        return event;
     }
 
     public static DeviceMessage createClipboard(String text) {

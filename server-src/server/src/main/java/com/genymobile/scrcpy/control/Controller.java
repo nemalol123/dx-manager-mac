@@ -140,6 +140,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         this.screenGuard = options.getDxmScreenGuard() ? new PhoneScreenGuard(cleanUp, options.getDxmScreenGuardStartHidden(), options.getDxmScreenGuardIdle()) : null;
         initPointers();
         sender = new DeviceMessageSender(controlChannel);
+        phoneStatusEnabled = options.getDxmExtensions();
 
         supportsInputEvents = Device.supportsInputEvents(displayId);
         if (!supportsInputEvents) {
@@ -292,6 +293,9 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         if (screenGuard != null) {
             screenGuard.start();
         }
+        if (phoneStatusEnabled) {
+            startPhoneStatusThread();
+        }
 
         thread = new Thread(() -> {
             try {
@@ -312,8 +316,43 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         }
     }
 
+    private Thread phoneStatusThread;
+    private boolean phoneStatusEnabled;
+
+    /**
+     * DX Manager: the client learns that the phone woke up, slept or got locked from here, as it happens, instead of running four
+     * "dumpsys" commands every 1.5 s. Two cheap binder calls every 400 ms; a message only on change (and every 10 s).
+     */
+    private void startPhoneStatusThread() {
+        phoneStatusThread = new Thread(() -> {
+            int last = -1;
+            long lastSent = 0;
+            try {
+                while (!Thread.currentThread().isInterrupted()) {
+                    boolean interactive = Device.isScreenOn(0);
+                    boolean locked = com.genymobile.scrcpy.video.AutoSwitcher.isDeviceLocked();
+                    int status = (interactive ? 1 : 0) | (locked ? 2 : 0);
+                    long now = SystemClock.uptimeMillis();
+                    if (status != last || now - lastSent > 10_000) {
+                        sender.send(DeviceMessage.createDxmPhoneStatus(interactive, locked));
+                        last = status;
+                        lastSent = now;
+                    }
+                    Thread.sleep(400);
+                }
+            } catch (InterruptedException e) {
+                // stopped
+            }
+        }, "dxm-phone-status");
+        phoneStatusThread.setDaemon(true);
+        phoneStatusThread.start();
+    }
+
     @Override
     public void stop() {
+        if (phoneStatusThread != null) {
+            phoneStatusThread.interrupt();
+        }
         if (screenGuard != null) {
             screenGuard.stop();
         }

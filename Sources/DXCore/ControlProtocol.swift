@@ -128,6 +128,8 @@ public enum DeviceMessage: Equatable {
     case ackClipboard(UInt64)
     case uhidOutput(id: UInt16, data: Data)
     case pong(client: Int64, device: Int64)
+    /// DX Manager: wakefulness and lock of the phone, sent by the server when they change.
+    case phoneStatus(interactive: Bool, locked: Bool)
 
     public static func read(_ read: (Int) throws -> Data) throws -> DeviceMessage {
         let type = try read(1).first!
@@ -143,6 +145,9 @@ public enum DeviceMessage: Equatable {
         case 100:
             let b = try read(16)
             return .pong(client: b.readBE(0), device: b.readBE(8))
+        case 101:
+            let f = try read(1).first!
+            return .phoneStatus(interactive: f & 1 != 0, locked: f & 2 != 0)
         default: throw DXError.protocolError("device message \(type)")
         }
     }
