@@ -70,5 +70,7 @@ SetFile -a C "$MNT" 2>/dev/null || true
 cp "$APP/Contents/Resources/AppIcon.icns" "$MNT/.VolumeIcon.icns" && SetFile -c icnC "$MNT/.VolumeIcon.icns" 2>/dev/null || true
 sync; hdiutil detach -quiet "$MNT" || hdiutil detach -force -quiet "$MNT"
 hdiutil convert -quiet "$RW" -format UDZO -imagekey zlib-level=9 -ov -o "$DMG"; rm -rf "$T"
-(cd dist && shasum -a 256 "$(basename "$DMG")" "DX Manager.app/Contents/MacOS/DXManager" "DX Manager.app/Contents/Resources/scrcpy-server" $([[ "$ADB" != none ]] && echo "DX Manager.app/Contents/Resources/adb") | tee SHA256SUMS.txt)
+SUMS=("$(basename "$DMG")" "DX Manager.app/Contents/MacOS/DXManager" "DX Manager.app/Contents/Resources/scrcpy-server")
+[[ "$ADB" != none ]] && SUMS+=("DX Manager.app/Contents/Resources/adb")
+(cd dist && shasum -a 256 "${SUMS[@]}" | tee SHA256SUMS.txt)
 du -sh "$APP" "$DMG"
