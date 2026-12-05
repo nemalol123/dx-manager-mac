@@ -56,7 +56,7 @@ struct SettingsView: View {
             Form { content }.formStyle(.grouped).navigationTitle((section ?? .general).title)
         }
         .onAppear(perform: openRequestedSection)
-        .onChange(of: model.settingsSection) { _ in openRequestedSection() }
+        .onChange(of: model.settingsSection) { openRequestedSection() }
     }
 
     private func bind<T>(_ k: WritableKeyPath<SessionConfig, T>) -> Binding<T> {
