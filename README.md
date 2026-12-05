@@ -17,5 +17,3 @@ swift test                # тесты без телефона
 scripts/package.sh        # dist/DX Manager.app, DMG, SHA256SUMS.txt
 swift run -c release dxbench --profile balanced --seconds 15   # измерения на подключённом телефоне
 ```
-
-Продолжение работы на другом устройстве: [docs/CONTINUE.md](docs/CONTINUE.md).
