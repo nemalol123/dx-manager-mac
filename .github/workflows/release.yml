@@ -1,5 +1,6 @@
 name: release
-# Pushing a tag vX.Y.Z builds the DMG from that commit and publishes it as a GitHub release.
+# Pushing a tag vX.Y.Z builds the DMG from that commit, publishes it as a GitHub release
+# and points the README download link at it (scripts/readme-release.sh). Needs docs/releases/vX.Y.Z.md.
 on:
   push:
     tags: ["v*"]
@@ -24,3 +25,18 @@ jobs:
           pre=(); [[ "$GITHUB_REF_NAME" == *-* ]] && pre=(--prerelease)
           gh release create "$GITHUB_REF_NAME" dist/*.dmg dist/SHA256SUMS.txt "${pre[@]}" \
             --title "DX Manager $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+      # README download link: /releases/latest once a stable release exists, the tag of the newest pre-release before that
+      - env:
+          GH_TOKEN: "${{ github.token }}"
+          DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}"
+        run: |
+          git fetch --depth=1 origin "$DEFAULT_BRANCH"
+          git checkout -B "$DEFAULT_BRANCH" FETCH_HEAD
+          STABLE=; gh api "repos/$GITHUB_REPOSITORY/releases/latest" >/dev/null 2>&1 && STABLE=1
+          REPO="$GITHUB_REPOSITORY" STABLE="$STABLE" scripts/readme-release.sh "$GITHUB_REF_NAME"
+          if ! git diff --quiet README.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "README: download link for $GITHUB_REF_NAME [skip ci]" README.md
+            git push origin "HEAD:$DEFAULT_BRANCH"
+          fi
