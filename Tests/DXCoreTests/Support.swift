@@ -3,7 +3,8 @@ import XCTest
 @testable import DXEngine
 
 /// Simulated phone: `settings` store, command log, scripted failures.
-final class FakeADB: ADBShell {
+/// Each test drives it from one thread.
+final class FakeADB: ADBShell, @unchecked Sendable {
     var settings: [String: String] = [:]
     var log: [String] = []
     var offline = false

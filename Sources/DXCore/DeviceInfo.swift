@@ -1,6 +1,6 @@
 import Foundation
 
-public struct EncoderInfo: Equatable, Codable, Identifiable {
+public struct EncoderInfo: Equatable, Codable, Identifiable, Sendable {
     public var codec: VideoCodec
     public var name: String
     public var hardware: Bool
@@ -62,7 +62,7 @@ public struct EncoderInfo: Equatable, Codable, Identifiable {
     }
 }
 
-public struct DeviceInfo: Equatable {
+public struct DeviceInfo: Equatable, Sendable {
     public var serial: String
     public var hardwareSerial = ""
     public var model = ""

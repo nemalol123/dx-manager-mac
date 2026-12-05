@@ -1,8 +1,8 @@
 import Foundation
 
 /// A phone setting changed by the application, with everything needed to put it back.
-public struct SettingChange: Codable, Equatable {
-    public enum Kind: String, Codable { case setting, compat, association }
+public struct SettingChange: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case setting, compat, association }
     public var kind: Kind
     public var namespace: String
     public var key: String
@@ -17,7 +17,8 @@ public struct SettingChange: Codable, Equatable {
 
 /// Write-ahead journal of phone settings changed by us. It is persisted *before* the change is made, so that a crash, a power cut or an
 /// unplugged cable never loses the original value: pending entries are restored the next time the same phone is seen.
-public final class StateJournal {
+/// `entries` is only touched under `lock`, `url` never changes.
+public final class StateJournal: @unchecked Sendable {
     private let url: URL
     private let lock = NSLock()
     private var entries: [String: [SettingChange]]
@@ -54,7 +55,7 @@ public final class StateJournal {
 }
 
 /// Reversible changes of phone settings.
-public final class DeviceStateManager {
+public final class DeviceStateManager: Sendable {
     private let adb: ADBShell
     private let journal: StateJournal
     public var journalRef: StateJournal { journal }

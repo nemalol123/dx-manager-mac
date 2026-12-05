@@ -1,6 +1,6 @@
 import Foundation
 
-public enum VideoCodec: String, Codable, CaseIterable, Identifiable {
+public enum VideoCodec: String, Codable, CaseIterable, Identifiable, Sendable {
     case h264, h265, av1
     public var id: String { rawValue }
     public var title: String { self == .h264 ? "H.264" : self == .h265 ? "H.265 (HEVC)" : "AV1" }

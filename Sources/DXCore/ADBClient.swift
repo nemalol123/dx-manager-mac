@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ShellResult: Equatable {
+public struct ShellResult: Equatable, Sendable {
     public var exitCode: Int
     public var stdout: String
     public var stderr: String
@@ -11,7 +11,8 @@ public struct ShellResult: Equatable {
 }
 
 /// Everything above the transport depends on this protocol, so it can be tested without a phone.
-public protocol ADBShell: AnyObject {
+/// Implementations are called from background queues, so they must be safe to share between threads.
+public protocol ADBShell: AnyObject, Sendable {
     func shell(_ serial: String, _ command: String, timeout: Double) throws -> ShellResult
 }
 
@@ -28,6 +29,7 @@ public extension ADBShell {
 ///
 /// Talking to the server directly (instead of spawning `adb`) has two benefits: a server started by another program is never killed
 /// because of a client/server version mismatch, and streams are opened straight to the device without allocating forwarded ports.
+/// Immutable (port and adb path only): every call opens its own socket, so one client is shared across threads.
 public final class ADBClient: ADBShell {
     public let port: UInt16
     public let adbPath: String?
@@ -198,8 +200,8 @@ public final class ADBClient: ADBShell {
     }
 }
 
-public struct ADBDevice: Equatable, Identifiable, Hashable {
-    public enum Transport: String, Codable { case usb = "USB", wifi = "Wi-Fi" }
+public struct ADBDevice: Equatable, Identifiable, Hashable, Sendable {
+    public enum Transport: String, Codable, Sendable { case usb = "USB", wifi = "Wi-Fi" }
     public var serial: String
     public var state: String
     public var model: String
