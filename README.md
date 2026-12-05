@@ -9,7 +9,25 @@
 - Настоящая мышь без захвата курсора, физическая клавиатура (UHID), дробная прокрутка трекпада, буфер обмена, звук, файлы, снимки, запись.
 - Автоматическое восстановление связи и настроек телефона, даже после аварийного завершения.
 
+## Скачать
+
+**[DX Manager 3.0.0-beta1](https://github.com/nemalol123/dx-manager-mac/releases/tag/v3.0.0-beta1)** — DMG для Mac с Apple Silicon, macOS 14+. Все версии — на странице [Releases](https://github.com/nemalol123/dx-manager-mac/releases).
+
+Перед первым запуском установите `adb`: в DMG его нет, условия Android SDK не разрешают раздавать бинарник Google.
+
+```bash
+brew install android-platform-tools
+```
+
+Сборка не нотарифицирована: при первом запуске откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть». Подробнее — в [docs/INSTALL.md](docs/INSTALL.md).
+
+## Документация
+
 Установка: [docs/INSTALL.md](docs/INSTALL.md) · Архитектура: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Аудит: [docs/AUDIT.md](docs/AUDIT.md) · Измерения: [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · Проверки владельца: [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) · Итоговый отчёт: [docs/REPORT.md](docs/REPORT.md) · Лицензии: [THIRD_PARTY.md](THIRD_PARTY.md)
+
+## Сборка из исходников
+
+Локальный `scripts/package.sh` встраивает в приложение найденный на Mac `adb`; `ADB=none scripts/package.sh` собирает без него, как в релизах.
 
 ```bash
 scripts/build-server.sh   # сервер для телефона: Android SDK 36, JDK 17
