@@ -110,7 +110,15 @@ final class AppModel: ObservableObject {
                         DispatchQueue.main.async { self?.update(list) }
                     }
                 } catch {
-                    DispatchQueue.main.async { if case DXError.adbServerUnavailable = error { self?.adbError = error.localizedDescription; self?.update([]) } }
+                    let missing = adb.adbPath == nil
+                    DispatchQueue.main.async {
+                        guard case DXError.adbServerUnavailable = error else { return }
+                        self?.adbError = missing
+                            ? tr("adb not found. Install it with “brew install android-platform-tools”, then restart DX Manager.",
+                                 "adb не найден. Установите его командой «brew install android-platform-tools» и перезапустите DX Manager.")
+                            : error.localizedDescription
+                        self?.update([])
+                    }
                 }
                 Thread.sleep(forTimeInterval: 1)
             }

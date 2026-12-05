@@ -1,0 +1,26 @@
+name: release
+# Pushing a tag vX.Y.Z builds the DMG from that commit and publishes it as a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+permissions: { contents: write }
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - run: '[[ "v$(cat VERSION)" == "$GITHUB_REF_NAME" ]] || { echo "tag $GITHUB_REF_NAME does not match VERSION $(cat VERSION)"; exit 1; }'
+      - run: test -f "docs/releases/$GITHUB_REF_NAME.md"
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+      - run: scripts/build-server.sh
+      - run: swift test
+      # Google's adb binary may not be redistributed: the release uses the adb installed on the Mac
+      - run: ADB=none scripts/package.sh
+      - run: test ! -e "dist/DX Manager.app/Contents/Resources/adb"
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          pre=(); [[ "$GITHUB_REF_NAME" == *-* ]] && pre=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/*.dmg dist/SHA256SUMS.txt "${pre[@]}" \
+            --title "DX Manager $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"

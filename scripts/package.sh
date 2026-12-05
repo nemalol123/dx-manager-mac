@@ -3,19 +3,23 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 VERSION="$(cat VERSION)"; ARCH="${ARCH:-arm64}"; APP="$ROOT/dist/DX Manager.app"
-ADB="${ADB:-}"; for a in "$ADB" vendor/adb /opt/homebrew/bin/adb "$HOME/Library/Android/sdk/platform-tools/adb"; do [[ -n "$a" && -x "$a" ]] && ADB="$(readlink -f "$a")" && break; done
-[[ -x "$ADB" ]] || { echo "adb not found"; exit 1; }
+# ADB=none: no bundled adb (public releases: Google's binary may not be redistributed); the app then uses an installed one
+ADB="${ADB:-}"
+if [[ "$ADB" != none ]]; then
+  for a in "$ADB" vendor/adb /opt/homebrew/bin/adb "$HOME/Library/Android/sdk/platform-tools/adb"; do [[ -n "$a" && -x "$a" ]] && ADB="$(readlink -f "$a")" && break; done
+  [[ -x "$ADB" ]] || { echo "adb not found (ADB=none builds without it)"; exit 1; }
+fi
 [[ -f Resources/scrcpy-server ]] || scripts/build-server.sh
 swift build -c release --arch "$ARCH" --product DXManager
 BIN="$(swift build -c release --arch "$ARCH" --show-bin-path)/DXManager"
 [[ "$(lipo -archs "$BIN")" == "$ARCH" ]] || { echo "wrong architecture: $(lipo -archs "$BIN")"; exit 1; }
 rm -rf dist; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Licenses"
 cp "$BIN" "$APP/Contents/MacOS/DXManager"; strip -x "$APP/Contents/MacOS/DXManager"
-cp "$ADB" "$APP/Contents/Resources/adb"; chmod 755 "$APP/Contents/Resources/adb"
+[[ "$ADB" != none ]] && { cp "$ADB" "$APP/Contents/Resources/adb"; chmod 755 "$APP/Contents/Resources/adb"; }
 cp Resources/scrcpy-server "$APP/Contents/Resources/"
 cp LICENSE "$APP/Contents/Resources/Licenses/DX-Manager-MIT.txt"; cp server-src/LICENSE.scrcpy "$APP/Contents/Resources/Licenses/scrcpy-Apache-2.0.txt"
 cp THIRD_PARTY.md server-src/CHANGES.md "$APP/Contents/Resources/Licenses/"
-[[ -f "$(dirname "$ADB")/NOTICE.txt" ]] && cp "$(dirname "$ADB")/NOTICE.txt" "$APP/Contents/Resources/Licenses/adb-NOTICE.txt"
+[[ "$ADB" != none && -f "$(dirname "$ADB")/NOTICE.txt" ]] && cp "$(dirname "$ADB")/NOTICE.txt" "$APP/Contents/Resources/Licenses/adb-NOTICE.txt"
 T="$(mktemp -d)"; swift packaging/icon.swift "$T/i.png"; mkdir "$T/AppIcon.iconset"
 for s in 16 32 128 256 512; do sips -z $s $s "$T/i.png" --out "$T/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null; d=$((s*2)); sips -z $d $d "$T/i.png" --out "$T/AppIcon.iconset/icon_${s}x${s}@2x.png" >/dev/null; done
 iconutil -c icns "$T/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
@@ -32,7 +36,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>NSHumanReadableCopyright</key><string>MIT. Based on DX Manager and scrcpy.</string>
 </dict></plist>
 P
-codesign --force --sign - "$APP/Contents/Resources/adb"; codesign --force --sign - "$APP"; codesign --verify --deep --strict "$APP"
+[[ "$ADB" != none ]] && codesign --force --sign - "$APP/Contents/Resources/adb"; codesign --force --sign - "$APP"; codesign --verify --deep --strict "$APP"
 # Installer window: the app, a link to Applications and a background with an arrow
 mkdir -p "$T/dmg/.background"; cp -R "$APP" "$T/dmg/"; ln -s /Applications "$T/dmg/Applications"
 swift packaging/dmg-background.swift "$T/dmg/.background/background.png"
@@ -66,5 +70,5 @@ SetFile -a C "$MNT" 2>/dev/null || true
 cp "$APP/Contents/Resources/AppIcon.icns" "$MNT/.VolumeIcon.icns" && SetFile -c icnC "$MNT/.VolumeIcon.icns" 2>/dev/null || true
 sync; hdiutil detach -quiet "$MNT" || hdiutil detach -force -quiet "$MNT"
 hdiutil convert -quiet "$RW" -format UDZO -imagekey zlib-level=9 -ov -o "$DMG"; rm -rf "$T"
-(cd dist && shasum -a 256 "$(basename "$DMG")" "DX Manager.app/Contents/MacOS/DXManager" "DX Manager.app/Contents/Resources/scrcpy-server" "DX Manager.app/Contents/Resources/adb" | tee SHA256SUMS.txt)
+(cd dist && shasum -a 256 "$(basename "$DMG")" "DX Manager.app/Contents/MacOS/DXManager" "DX Manager.app/Contents/Resources/scrcpy-server" $([[ "$ADB" != none ]] && echo "DX Manager.app/Contents/Resources/adb") | tee SHA256SUMS.txt)
 du -sh "$APP" "$DMG"
